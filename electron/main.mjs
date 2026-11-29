@@ -304,11 +304,7 @@ function ensureEngineConfig() {
         }
         mkdirSync(drmBase, { recursive: true });
     } else {
-        // Dev: use user config DRM if session exists, else repo's drm/files.
-        const userDrm = ensureUserDRM();
-        drmBase = existsSync(path.join(userDrm, 'session-ready'))
-            ? userDrm
-            : path.join(__dirname, '..', 'drm', 'files');
+        drmBase = drmFilesDirPath();
     }
 
     if (!existsSync(cfgPath)) {
@@ -348,8 +344,10 @@ function ensureEngineConfig() {
 
 // The engine's Apple session directory (session files, device trust, session lock).
 function drmFilesDirPath() {
-    return app.isPackaged
-        ? path.join(CONFIG_DIR, 'drm', 'files')
+    if (app.isPackaged) return path.join(CONFIG_DIR, 'drm', 'files');
+    const userDrm = ensureUserDRM();
+    return existsSync(path.join(userDrm, 'session-ready'))
+        ? userDrm
         : path.join(__dirname, '..', 'drm', 'files');
 }
 
@@ -421,6 +419,12 @@ function stopEngine() { return engineLifecycle.stop(); }
 const FAIRPLAY_LIB64 = path.join(CONFIG_DIR, 'drm', 'rootfs', 'system', 'lib64');
 const FAIRPLAY_REQUIRED = ['libandroidappmusic.so', 'libCoreFP.so', 'libstoreservicescore.so', 'libandroid.so', 'libdl.so'];
 let _reloadEngineOnPause = false;
+function reloadEngineForFairPlay() {
+    engineLifecycle.reload();
+    if (_uiReadyFired && !_autoAuthDone) {
+        setTimeout(() => { void runAutoAuth(); }, 3500);
+    }
+}
 function ensureFairPlayLibs() {
     if (!IS_LINUX) return;
     if (FAIRPLAY_REQUIRED.every(f => existsSync(path.join(FAIRPLAY_LIB64, f)))) return;
@@ -447,7 +451,7 @@ function ensureFairPlayLibs() {
         if (code !== 0) return console.error('[Kapple Music] FairPlay libraries unavailable; lossless stays off');
         console.log('[Kapple Music] FairPlay libraries ready; enabling lossless');
         if (_lastMprisStatus === 'Playing') _reloadEngineOnPause = true;
-        else engineLifecycle.reload();
+        else reloadEngineForFairPlay();
     });
 }
 
@@ -1405,11 +1409,6 @@ function createWindow() {
         if (offlineShown && win.webContents.getURL().startsWith('file:')) {
             win.webContents.insertCSS('html, body { background: #000 !important; }').catch(() => { });
         }
-        setTimeout(() => {
-            if (win && !win.isDestroyed()) {
-                startBackgroundUpdate(win, false);
-            }
-        }, 5000);
     });
 
     win.webContents.on('did-navigate', () => {
@@ -1587,13 +1586,14 @@ function applyThemeMode() {
     _applyNavAlpha();
 }
 
-// Auto-authenticate on startup when saved credentials exist but no engine session.
-// Fires once per process after the UI is ready and the engine has had time to emit
-// its initial DRM state. Clears stored credentials if they are rejected.
-ipcMain.once('app:ui-ready', async () => {
+let _uiReadyFired = false;
+let _autoAuthDone = false;
+
+async function runAutoAuth() {
+    if (_autoAuthDone) return;
     try {
         const store = await _storeLoad();
-        if (!store.drm_email && !store.drm_password) return;
+        if (!store.drm_email && !store.drm_password) { _autoAuthDone = true; return; }
         // Details are kept only from a sign-in Apple accepted (drm:save-credentials marks them).
         // Anything else is an incomplete or abandoned attempt: left alone it would start a sign-in
         // on every launch and raise Apple's verification-code prompt unasked.
@@ -1601,11 +1601,12 @@ ipcMain.once('app:ui-ready', async () => {
             delete store.drm_email; delete store.drm_password; delete store.drm_verified;
             _storeDirty = true; _storeFlush();
             console.log('[Kapple Music] Removed saved sign-in details that never completed a sign-in');
+            _autoAuthDone = true;
             return;
         }
         // Only the email was kept (the password is remembered when the user asks for it): it just
         // pre-fills the sign-in form, there is nothing to sign in with.
-        if (!store.drm_password) return;
+        if (!store.drm_password) { _autoAuthDone = true; return; }
         // Give the engine a moment to load hybris and emit its initial DRM state.
         await new Promise(r => setTimeout(r, 3500));
         const outcome = await autoAuthenticate({
@@ -1620,9 +1621,22 @@ ipcMain.once('app:ui-ready', async () => {
         });
         if (outcome === 'rejected') console.warn('[Kapple Music] Saved DRM credentials rejected — cleared');
         else if (outcome !== 'no-engine' && outcome !== 'has-session') console.log('[Kapple Music] DRM auto sign-in:', outcome);
+        // Retry once FairPlay libraries finish installing if setup failed or the engine wasn't up yet.
+        if (outcome !== 'kept' && outcome !== 'no-engine') _autoAuthDone = true;
     } catch (e) {
         console.warn('[Kapple Music] DRM auto-auth error:', e.message);
     }
+}
+
+// Auto-authenticate on startup when saved credentials exist, and check for app updates once.
+ipcMain.once('app:ui-ready', async () => {
+    _uiReadyFired = true;
+    setTimeout(() => {
+        if (win && !win.isDestroyed()) {
+            void startBackgroundUpdate(win, false, { download: false });
+        }
+    }, 1500);
+    await runAutoAuth();
 });
 
 // JSON request to the local engine (loopback TLS with its own self-signed certificate). Node's
@@ -1816,14 +1830,14 @@ ipcMain.on('app:version', (event) => {
 });
 ipcMain.handle('app:version', () => app.getVersion());
 let _updaterState = {
-    status: 'idle', // 'idle' | 'checking' | 'downloading' | 'ready' | 'error' | 'dev-available'
+    status: 'idle', // 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'error' | 'dev-available'
     info: null,
     percent: 0,
     readyUpdate: null,
 };
 let _updateCheckPromise = null;
 
-async function startBackgroundUpdate(targetWin, force = false) {
+async function startBackgroundUpdate(targetWin, force = false, { download = true } = {}) {
     if (_updaterState.status === 'downloading') {
         return _updaterState;
     }
@@ -1834,19 +1848,25 @@ async function startBackgroundUpdate(targetWin, force = false) {
         return _updaterState;
     }
     if (_updateCheckPromise) {
-        return _updateCheckPromise;
+        const res = await _updateCheckPromise;
+        if (!download || res.status !== 'available') return res;
     }
 
-    _updateCheckPromise = (async () => {
-        _updaterState.status = 'checking';
+    const p = (async () => {
+        const prevStatus = _updaterState.status;
         _updaterState.error = null;
         try {
-            const info = await checkAppUpdate({
-                currentVersion: app.getVersion(),
-                netFetch: electronNet.fetch.bind(electronNet),
-                force,
-            });
-            _updaterState.info = info;
+            const needFetch = force || !_updaterState.info || _updaterState.status === 'idle' || _updaterState.status === 'error';
+            let info = _updaterState.info;
+            if (needFetch) {
+                _updaterState.status = 'checking';
+                info = await checkAppUpdate({
+                    currentVersion: app.getVersion(),
+                    netFetch: electronNet.fetch.bind(electronNet),
+                    force,
+                });
+                _updaterState.info = info;
+            }
             if (!info?.hasUpdate) {
                 _updaterState.status = 'idle';
                 return _updaterState;
@@ -1854,8 +1874,24 @@ async function startBackgroundUpdate(targetWin, force = false) {
 
             if (info.isDev) {
                 _updaterState.status = 'dev-available';
-                if (targetWin && !targetWin.isDestroyed()) {
+                if (targetWin && !targetWin.isDestroyed() && (force || prevStatus !== 'dev-available')) {
                     targetWin.webContents.send('updater:available', { ...info, isDev: true });
+                }
+                return _updaterState;
+            }
+
+            if (!download) {
+                _updaterState.status = 'available';
+                if (targetWin && !targetWin.isDestroyed()) {
+                    if (force || prevStatus !== 'available') {
+                        targetWin.webContents.send('updater:available', { ...info, ready: false });
+                    }
+                    targetWin.webContents.send('updater:status', {
+                        status: 'available',
+                        hasUpdate: true,
+                        latestVersion: info.latestVersion,
+                        assetUrl: info.assetUrl,
+                    });
                 }
                 return _updaterState;
             }
@@ -1917,15 +1953,13 @@ async function startBackgroundUpdate(targetWin, force = false) {
                     error: err.message,
                 });
             }
+        } finally {
+            if (_updateCheckPromise === p) _updateCheckPromise = null;
         }
         return _updaterState;
     })();
-
-    try {
-        return await _updateCheckPromise;
-    } finally {
-        _updateCheckPromise = null;
-    }
+    _updateCheckPromise = p;
+    return p;
 }
 
 async function applyUpdate() {
@@ -1952,8 +1986,8 @@ async function applyUpdate() {
             }
         } else if (mode === 'installed') {
             console.log(`[Kapple Music Updater] Applying installed package update via ${updatePath}, relaunching...`);
-            // Pass paths as positional args so special characters cannot break shell quoting.
-            const script = 'tail --pid="$1" -f /dev/null 2>/dev/null || sleep 1; "$2" --force --no-lossless >/dev/null 2>&1; rm -f "$2"; "$3" &';
+            // Refresh FairPlay stubs and verify library checksums before relaunch.
+            const script = 'tail --pid="$1" -f /dev/null 2>/dev/null || sleep 1; "$2" --force >/dev/null 2>&1; rm -f "$2"; "$3" &';
             spawn('bash', ['-c', script, '_', String(process.pid), updatePath, process.execPath], { detached: true, stdio: 'ignore' }).unref();
             app.quit();
             return { ok: true, relaunched: true };
@@ -1964,38 +1998,24 @@ async function applyUpdate() {
     return { ok: true, external: true };
 }
 
-ipcMain.handle('updater:check', async (_, force) => {
-    if (_updaterState.status === 'ready') {
-        return {
-            hasUpdate: true,
-            ready: true,
-            latestVersion: _updaterState.readyUpdate.version,
-            status: 'ready',
-            isAppImage: _updaterState.info?.isAppImage,
-            isInstalled: _updaterState.info?.isInstalled,
-            isDev: _updaterState.info?.isDev,
-        };
-    }
-    if (_updaterState.status === 'downloading') {
-        return {
-            hasUpdate: true,
-            downloading: true,
-            latestVersion: _updaterState.info?.latestVersion,
-            percent: _updaterState.percent,
-            status: 'downloading',
-            isAppImage: _updaterState.info?.isAppImage,
-            isInstalled: _updaterState.info?.isInstalled,
-            isDev: _updaterState.info?.isDev,
-        };
-    }
-    await startBackgroundUpdate(win, Boolean(force));
+function updaterStateSnapshot() {
     return {
         ..._updaterState.info,
         status: _updaterState.status,
         ready: _updaterState.status === 'ready',
         downloading: _updaterState.status === 'downloading',
         percent: _updaterState.percent,
+        error: _updaterState.error || _updaterState.info?.error,
     };
+}
+
+ipcMain.handle('updater:check', async (_, force) => {
+    await startBackgroundUpdate(win, Boolean(force), { download: false });
+    return updaterStateSnapshot();
+});
+ipcMain.handle('updater:download', async () => {
+    await startBackgroundUpdate(win, false, { download: true });
+    return updaterStateSnapshot();
 });
 ipcMain.handle('updater:apply', async () => {
     return applyUpdate();
@@ -2442,7 +2462,7 @@ ipcMain.on('mpris:update', (_, data) => {
     if (data.status) _lastMprisStatus = data.status;
     if (_reloadEngineOnPause && data.status && data.status !== 'Playing') {
         _reloadEngineOnPause = false;
-        engineLifecycle.reload();
+        reloadEngineForFairPlay();
     }
     if (data.metadata) _lastMprisMetadata = data.metadata;
     if (data.position != null) _lastMprisPosition = data.position;
@@ -3029,16 +3049,29 @@ function createTray() {
                     applyUpdate();
                     return;
                 }
-                const st = await startBackgroundUpdate(win, true);
-                if (st?.ready) {
+                const st = await startBackgroundUpdate(win, true, { download: false });
+                if (st?.status === 'ready') {
                     applyUpdate();
                 } else if (st?.status === 'downloading') {
                     dialog.showMessageBox(win, {
                         type: 'info',
                         title: 'Downloading Update',
-                        message: `Kapple Music v${st.info?.latestVersion} is downloading in the background. It will be ready to apply shortly.`,
+                        message: `Kapple Music v${st.info?.latestVersion} is downloading in the background (${st.percent || 0}%).`,
                     });
-                } else if (!st?.info?.hasUpdate) {
+                } else if (st?.info?.hasUpdate) {
+                    const { response } = await dialog.showMessageBox(win, {
+                        type: 'question',
+                        buttons: ['Update', 'Not Now'],
+                        defaultId: 0,
+                        cancelId: 1,
+                        title: 'Update Available',
+                        message: `Kapple Music v${st.info.latestVersion} is available. Do you want to update now?`,
+                    });
+                    if (response === 0) {
+                        const dl = await startBackgroundUpdate(win, false, { download: true });
+                        if (dl?.status === 'ready' || st.info.isDev || !st.info.assetUrl) applyUpdate();
+                    }
+                } else {
                     dialog.showMessageBox(win, {
                         type: 'info',
                         title: 'Up to Date',

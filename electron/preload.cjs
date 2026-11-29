@@ -160,6 +160,7 @@ if (IS_APPLE_MUSIC) {
         try { return ipcRenderer.sendSync('app:version') || ''; } catch (_) { return ''; }
     })(),
     updaterCheck:      (force) => ipcRenderer.invoke('updater:check', force),
+    updaterDownload:   ()      => ipcRenderer.invoke('updater:download'),
     updaterApply:      (url)   => ipcRenderer.invoke('updater:apply', url),
     onUpdateAvailable: (cb)    => ipcRenderer.on('updater:available', (_, info) => cb(info)),
     onUpdateStatus: (cb) => {

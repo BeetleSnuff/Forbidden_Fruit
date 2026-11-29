@@ -6099,7 +6099,7 @@ function _kappleToast(text) {
     }, 1600);
 }
 
-function _showUpdateToast(text, actionLabel, onAction) {
+function _showUpdateToast(text, actionLabel, onAction, secondaryLabel, onSecondary) {
     let el = document.getElementById('kapple-update-toast');
     if (!el) {
         el = document.createElement('div');
@@ -6107,12 +6107,17 @@ function _showUpdateToast(text, actionLabel, onAction) {
         el.style.cssText = 'position:fixed;left:50%;bottom:96px;transform:translateX(-50%) translateY(10px);' +
             'z-index:99999;padding:8px 16px;border-radius:20px;background:rgba(30,30,32,0.95);' +
             'border:0.5px solid rgba(255,255,255,0.18);color:#fff;font-size:13px;font-weight:500;' +
-            'font-family:-apple-system,SF Pro Text,system-ui,sans-serif;opacity:0;' +
+            'font-family:-apple-system,SF Pro Text,system-ui,sans-serif;opacity:0;pointer-events:none;' +
             'box-shadow:0 8px 30px rgba(0,0,0,0.6);backdrop-filter:blur(24px) saturate(1.8);' +
             '-webkit-backdrop-filter:blur(24px) saturate(1.8);transition:opacity 0.25s,transform 0.25s;' +
-            'display:flex;align-items:center;gap:12px;';
+            'display:flex;align-items:center;gap:10px;';
         document.body.appendChild(el);
     }
+    const hideToast = () => {
+        el.style.opacity = '0';
+        el.style.pointerEvents = 'none';
+        el.style.transform = 'translateX(-50%) translateY(10px)';
+    };
     el.innerHTML = '';
     const span = document.createElement('span');
     span.textContent = text;
@@ -6125,37 +6130,71 @@ function _showUpdateToast(text, actionLabel, onAction) {
             'font-size:12px;font-weight:600;cursor:pointer;';
         btn.onclick = () => {
             btn.disabled = true;
-            btn.textContent = 'Updating…';
-            onAction();
+            onAction(btn, hideToast);
         };
         el.appendChild(btn);
     }
 
-    const closeBtn = document.createElement('span');
-    closeBtn.textContent = '✕';
-    closeBtn.style.cssText = 'cursor:pointer;opacity:0.6;font-size:12px;margin-left:4px;';
-    closeBtn.onclick = () => {
-        el.style.opacity = '0';
-        el.style.transform = 'translateX(-50%) translateY(10px)';
-    };
-    el.appendChild(closeBtn);
+    if (secondaryLabel) {
+        const noBtn = document.createElement('button');
+        noBtn.textContent = secondaryLabel;
+        noBtn.style.cssText = 'background:rgba(255,255,255,0.12);color:rgba(255,255,255,0.85);border:none;' +
+            'border-radius:12px;padding:4px 10px;font-size:12px;font-weight:500;cursor:pointer;';
+        noBtn.onclick = () => { hideToast(); onSecondary?.(); };
+        el.appendChild(noBtn);
+    } else {
+        const closeBtn = document.createElement('span');
+        closeBtn.textContent = '✕';
+        closeBtn.style.cssText = 'cursor:pointer;opacity:0.6;font-size:12px;margin-left:4px;';
+        closeBtn.onclick = () => { hideToast(); onSecondary?.(); };
+        el.appendChild(closeBtn);
+    }
 
     requestAnimationFrame(() => {
         el.style.opacity = '1';
+        el.style.pointerEvents = 'auto';
         el.style.transform = 'translateX(-50%) translateY(0)';
     });
 }
 
+let _dismissedUpdateVer = null;
+let _toastActive = false;
 window.kappleBridge?.onUpdateAvailable?.((info) => {
     if (!info?.hasUpdate) return;
+    const ver = info.latestVersion || '';
     if (info.ready) {
-        _showUpdateToast(`Kapple Music v${info.latestVersion} is ready to install`, 'Restart to Apply', () => {
+        _toastActive = false;
+        _showUpdateToast(`v${ver} ready to install`, 'Restart', () => {
             window.kappleBridge?.updaterApply?.();
-        });
-    } else if (info.isDev) {
-        _showUpdateToast(`Kapple Music v${info.latestVersion} available on GitHub`, 'View Release', () => {
+        }, 'Later', () => { _dismissedUpdateVer = ver; });
+        return;
+    }
+    if (_dismissedUpdateVer === ver) return;
+    const directOpen = info.isDev || !info.assetUrl;
+    _showUpdateToast(`Update v${ver} available`, 'Update', (btn) => {
+        if (directOpen) {
+            btn.textContent = 'Opening…';
             window.kappleBridge?.updaterApply?.();
+            return;
+        }
+        _toastActive = true;
+        btn.textContent = 'Starting…';
+        window.kappleBridge?.updaterDownload?.();
+    }, 'Not now', () => { _toastActive = false; _dismissedUpdateVer = ver; });
+});
+window.kappleBridge?.onUpdateStatus?.((st) => {
+    if (!_toastActive) return;
+    if (st?.status === 'downloading') {
+        _showUpdateToast(`Downloading v${st.version || ''} (${st.percent || 0}%)…`, null, null, null, () => {
+            _toastActive = false;
+            _dismissedUpdateVer = st.version || _dismissedUpdateVer;
         });
+    } else if (st?.status === 'error') {
+        _showUpdateToast('Update failed', 'Retry', (btn) => {
+            _toastActive = true;
+            btn.textContent = 'Retrying…';
+            window.kappleBridge?.updaterDownload?.();
+        }, 'Dismiss', () => { _toastActive = false; });
     }
 });
 
@@ -11035,8 +11074,8 @@ window.kappleGetQueueInfo = function () {
                 btn.disabled = false;
                 btn.onclick = () => {
                     btn.disabled = true;
-                    btn.textContent = 'Checking…';
-                    window.kappleBridge?.updaterCheck?.(true).then(res => {
+                    btn.textContent = 'Downloading…';
+                    window.kappleBridge?.updaterDownload?.().then(res => {
                         if (res) renderStatus(res);
                     }).catch(() => {});
                 };
@@ -11046,9 +11085,16 @@ window.kappleGetQueueInfo = function () {
                 btn.disabled = false;
                 btn.onclick = () => window.kappleBridge?.updaterApply?.();
             } else if (st?.hasUpdate) {
-                msg.textContent = `New release v${st.latestVersion} available. Downloading in background…`;
-                btn.textContent = 'Downloading…';
-                btn.disabled = true;
+                msg.textContent = `New release v${st.latestVersion} available.`;
+                btn.textContent = 'Update Now';
+                btn.disabled = false;
+                btn.onclick = () => {
+                    btn.disabled = true;
+                    btn.textContent = 'Downloading…';
+                    window.kappleBridge?.updaterDownload?.().then(res => {
+                        if (res) renderStatus(res);
+                    }).catch(() => {});
+                };
             }
         }
 
@@ -11063,7 +11109,7 @@ window.kappleGetQueueInfo = function () {
             }, { once: true });
         }
         window.kappleBridge?.updaterCheck?.(false).then(st => {
-            if (st?.ready || st?.downloading || (st?.isDev && st?.hasUpdate) || st?.status === 'error') renderStatus(st);
+            if (st?.hasUpdate || st?.ready || st?.downloading || st?.status === 'error') renderStatus(st);
         }).catch(() => {});
 
         btn.onclick = async () => {
@@ -11072,21 +11118,8 @@ window.kappleGetQueueInfo = function () {
             msg.textContent = 'Checking GitHub releases…';
             try {
                 const info = await window.kappleBridge?.updaterCheck?.(true);
-                if (info?.ready) {
+                if (info?.ready || info?.downloading || info?.status === 'downloading' || info?.hasUpdate) {
                     renderStatus(info);
-                } else if (info?.downloading || info?.status === 'downloading') {
-                    renderStatus(info);
-                } else if (info?.hasUpdate) {
-                    if (info.isDev) {
-                        msg.textContent = `New release v${info.latestVersion} available on GitHub.`;
-                        btn.textContent = 'View Release';
-                        btn.disabled = false;
-                        btn.onclick = () => window.kappleBridge?.updaterApply?.();
-                    } else {
-                        msg.textContent = `New release v${info.latestVersion} found! Downloading in background…`;
-                        btn.textContent = 'Downloading…';
-                        btn.disabled = true;
-                    }
                 } else if (info?.error) {
                     msg.textContent = `Check failed: ${info.error}`;
                     btn.textContent = 'Check for Updates';
