@@ -27,3 +27,12 @@ func TestCbcsDecryptSamplesRejectsShortSenc(t *testing.T) {
 		t.Fatal("want an error when senc has fewer entries than samples")
 	}
 }
+
+func TestCbcsDecryptSamplesAllowsNilSencForShortFullSample(t *testing.T) {
+	rw := bufio.NewReadWriter(bufio.NewReader(&bytes.Buffer{}), bufio.NewWriter(&bytes.Buffer{}))
+	// Less than 16 bytes -> clear tail under full-sample cbcs, no socket read needed.
+	samples := []mp4.FullSample{{Data: []byte("clear-tail")}}
+	if err := cbcsDecryptSamples(samples, rw, &mp4.TencBox{}, nil); err != nil {
+		t.Fatalf("nil senc failed: %v", err)
+	}
+}

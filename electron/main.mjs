@@ -1821,6 +1821,7 @@ let _updaterState = {
     percent: 0,
     readyUpdate: null,
 };
+let _updateCheckPromise = null;
 
 async function startBackgroundUpdate(targetWin, force = false) {
     if (_updaterState.status === 'downloading') {
@@ -1832,92 +1833,129 @@ async function startBackgroundUpdate(targetWin, force = false) {
         }
         return _updaterState;
     }
-    _updaterState.status = 'checking';
-    const info = await checkAppUpdate({
-        currentVersion: app.getVersion(),
-        netFetch: electronNet.fetch.bind(electronNet),
-        force,
-    });
-    _updaterState.info = info;
-    if (!info?.hasUpdate) {
-        _updaterState.status = 'idle';
-        return _updaterState;
+    if (_updateCheckPromise) {
+        return _updateCheckPromise;
     }
 
-    if (info.isDev) {
-        _updaterState.status = 'dev-available';
-        if (targetWin && !targetWin.isDestroyed()) {
-            targetWin.webContents.send('updater:available', { ...info, isDev: true });
+    _updateCheckPromise = (async () => {
+        _updaterState.status = 'checking';
+        _updaterState.error = null;
+        try {
+            const info = await checkAppUpdate({
+                currentVersion: app.getVersion(),
+                netFetch: electronNet.fetch.bind(electronNet),
+                force,
+            });
+            _updaterState.info = info;
+            if (!info?.hasUpdate) {
+                _updaterState.status = 'idle';
+                return _updaterState;
+            }
+
+            if (info.isDev) {
+                _updaterState.status = 'dev-available';
+                if (targetWin && !targetWin.isDestroyed()) {
+                    targetWin.webContents.send('updater:available', { ...info, isDev: true });
+                }
+                return _updaterState;
+            }
+
+            if (!info.assetUrl) {
+                _updaterState.status = 'error';
+                _updaterState.error = 'No matching release asset found';
+                if (targetWin && !targetWin.isDestroyed()) {
+                    targetWin.webContents.send('updater:status', { status: 'error', version: info.latestVersion, error: _updaterState.error });
+                }
+                return _updaterState;
+            }
+
+            _updaterState.status = 'downloading';
+            _updaterState.percent = 0;
+            if (targetWin && !targetWin.isDestroyed()) {
+                targetWin.webContents.send('updater:status', { status: 'downloading', version: info.latestVersion, percent: 0 });
+            }
+
+            const tmpDir = os.tmpdir();
+            const stagingPath = info.isAppImage
+                ? `${process.env.APPIMAGE}.update-${Date.now()}`
+                : path.join(tmpDir, `kapple-update-${info.latestVersion}-${Date.now()}.run`);
+
+            console.log(`[Kapple Music Updater] Downloading v${info.latestVersion} update in background to ${stagingPath}...`);
+            await downloadAsset({
+                assetUrl: info.assetUrl,
+                targetPath: stagingPath,
+                netFetch: electronNet.fetch.bind(electronNet),
+                onProgress: ({ downloaded, total }) => {
+                    const pct = total > 0 ? Math.round((downloaded / total) * 100) : 0;
+                    _updaterState.percent = pct;
+                    if (targetWin && !targetWin.isDestroyed()) {
+                        targetWin.webContents.send('updater:status', { status: 'downloading', version: info.latestVersion, percent: pct });
+                    }
+                },
+            });
+
+            _updaterState.status = 'ready';
+            _updaterState.readyUpdate = {
+                version: info.latestVersion,
+                path: stagingPath,
+                mode: info.installMode,
+            };
+            console.log(`[Kapple Music Updater] Update v${info.latestVersion} downloaded and ready.`);
+
+            if (targetWin && !targetWin.isDestroyed()) {
+                targetWin.webContents.send('updater:status', { status: 'ready', version: info.latestVersion });
+                targetWin.webContents.send('updater:available', { ...info, ready: true });
+            }
+        } catch (err) {
+            _updaterState.status = 'error';
+            _updaterState.error = err.message;
+            console.error('[Kapple Music Updater] Background update failed:', err);
+            if (targetWin && !targetWin.isDestroyed()) {
+                targetWin.webContents.send('updater:status', {
+                    status: 'error',
+                    version: _updaterState.info?.latestVersion,
+                    error: err.message,
+                });
+            }
         }
         return _updaterState;
-    }
-
-    if (!info.assetUrl) {
-        _updaterState.status = 'error';
-        return _updaterState;
-    }
-
-    _updaterState.status = 'downloading';
-    _updaterState.percent = 0;
-    if (targetWin && !targetWin.isDestroyed()) {
-        targetWin.webContents.send('updater:status', { status: 'downloading', version: info.latestVersion, percent: 0 });
-    }
-
-    const tmpDir = os.tmpdir();
-    const stagingPath = info.isAppImage
-        ? `${process.env.APPIMAGE}.update-${Date.now()}`
-        : path.join(tmpDir, `kapple-update-${info.latestVersion}-${Date.now()}.run`);
+    })();
 
     try {
-        console.log(`[Kapple Music Updater] Downloading v${info.latestVersion} update in background to ${stagingPath}...`);
-        await downloadAsset({
-            assetUrl: info.assetUrl,
-            targetPath: stagingPath,
-            netFetch: electronNet.fetch.bind(electronNet),
-            onProgress: ({ downloaded, total }) => {
-                const pct = total > 0 ? Math.round((downloaded / total) * 100) : 0;
-                _updaterState.percent = pct;
-                if (targetWin && !targetWin.isDestroyed()) {
-                    targetWin.webContents.send('updater:status', { status: 'downloading', version: info.latestVersion, percent: pct });
-                }
-            },
-        });
-
-        _updaterState.status = 'ready';
-        _updaterState.readyUpdate = {
-            version: info.latestVersion,
-            path: stagingPath,
-            mode: info.installMode,
-        };
-        console.log(`[Kapple Music Updater] Update v${info.latestVersion} downloaded and ready.`);
-
-        if (targetWin && !targetWin.isDestroyed()) {
-            targetWin.webContents.send('updater:status', { status: 'ready', version: info.latestVersion });
-            targetWin.webContents.send('updater:available', { ...info, ready: true });
-        }
-    } catch (err) {
-        _updaterState.status = 'error';
-        _updaterState.error = err.message;
-        console.error('[Kapple Music Updater] Background download failed:', err);
+        return await _updateCheckPromise;
+    } finally {
+        _updateCheckPromise = null;
     }
-    return _updaterState;
 }
 
 async function applyUpdate() {
     if (_updaterState.readyUpdate) {
         const { path: updatePath, mode } = _updaterState.readyUpdate;
-        if (mode === 'appimage' && process.env.APPIMAGE) {
-            renameSync(updatePath, process.env.APPIMAGE);
-            chmodSync(process.env.APPIMAGE, 0o755);
-            console.log(`[Kapple Music Updater] AppImage updated in-place to ${process.env.APPIMAGE}, relaunching...`);
-            app.relaunch({ execPath: process.env.APPIMAGE });
-            app.exit(0);
-            return { ok: true, relaunched: true };
+        if (!existsSync(updatePath)) {
+            _updaterState.status = 'error';
+            _updaterState.readyUpdate = null;
+            _updaterState.error = 'Downloaded update file is missing';
+        } else if (mode === 'appimage' && process.env.APPIMAGE) {
+            try {
+                renameSync(updatePath, process.env.APPIMAGE);
+                chmodSync(process.env.APPIMAGE, 0o755);
+                console.log(`[Kapple Music Updater] AppImage updated in-place to ${process.env.APPIMAGE}, relaunching...`);
+                app.relaunch({ execPath: process.env.APPIMAGE });
+                // Quit normally so before-quit stops the Go engine and flushes session state.
+                app.quit();
+                return { ok: true, relaunched: true };
+            } catch (err) {
+                _updaterState.status = 'error';
+                _updaterState.readyUpdate = null;
+                _updaterState.error = err.message;
+                console.error('[Kapple Music Updater] Failed to apply AppImage update:', err);
+            }
         } else if (mode === 'installed') {
             console.log(`[Kapple Music Updater] Applying installed package update via ${updatePath}, relaunching...`);
-            const script = `tail --pid=${process.pid} -f /dev/null 2>/dev/null || sleep 1; "${updatePath}" --force --no-lossless >/dev/null 2>&1; rm -f "${updatePath}"; "${process.execPath}" &`;
-            spawn('bash', ['-c', script], { detached: true, stdio: 'ignore' }).unref();
-            app.exit(0);
+            // Pass paths as positional args so special characters cannot break shell quoting.
+            const script = 'tail --pid="$1" -f /dev/null 2>/dev/null || sleep 1; "$2" --force --no-lossless >/dev/null 2>&1; rm -f "$2"; "$3" &';
+            spawn('bash', ['-c', script, '_', String(process.pid), updatePath, process.execPath], { detached: true, stdio: 'ignore' }).unref();
+            app.quit();
             return { ok: true, relaunched: true };
         }
     }

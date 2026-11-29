@@ -162,7 +162,11 @@ if (IS_APPLE_MUSIC) {
     updaterCheck:      (force) => ipcRenderer.invoke('updater:check', force),
     updaterApply:      (url)   => ipcRenderer.invoke('updater:apply', url),
     onUpdateAvailable: (cb)    => ipcRenderer.on('updater:available', (_, info) => cb(info)),
-    onUpdateStatus:    (cb)    => ipcRenderer.on('updater:status', (_, status) => cb(status)),
+    onUpdateStatus: (cb) => {
+        const listener = (_, status) => cb(status);
+        ipcRenderer.on('updater:status', listener);
+        return () => ipcRenderer.removeListener('updater:status', listener);
+    },
     };
     contextBridge.exposeInMainWorld('kappleBridge', bridge);
 }

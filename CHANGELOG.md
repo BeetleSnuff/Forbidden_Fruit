@@ -3,6 +3,24 @@
 All notable changes to Kapple Music, from the first release. The format follows Keep a
 Changelog, and releases are numbered MAJOR.MINOR.PATCH.
 
+## [Unreleased]
+
+### Changed
+- **Dependencies**: updated Go modules (`mp4ff`, `m3u8`, `etree`, `resty`, `sqlite`, `golang.org/x/sys`) and npm packages (`electron` to `43.8.13` plus transitive lockfile updates).
+
+### Fixed
+- **AAC & CBCS Streaming**: prevented duplicate/missing `tfdt` injection and summed/shifted all `trun` boxes across multi-`trun` AAC fragments, eliminated concurrent `SegmentCache.Put` temp file races, and supported CMAF constant-IV full-sample CBCS fragments without a `senc` box (ISO/IEC 23000-19 §8.2.2.1).
+- **HLS Master Playlists**: preserved standalone `#EXT-X-MEDIA` renditions not explicitly bound to an `#EXT-X-STREAM-INF` variant under `m3u8` `v0.12.1`.
+- **Background Updater & UI**: deduplicated concurrent update checks, emitted `updater:status` errors on failure, verified update artifact presence and used graceful `app.quit()` cleanup before relaunching, passed installed-mode updater paths via positional shell args, added `onUpdateStatus` unsubscribe cleanup in Settings, fixed the `'Hi-Res Lossless'` quality popup label, and encoded `#` and `?` in `offline.html` file URLs.
+
+## [1.1.9] - 2026-11-21
+
+### Changed
+- **Release Workflow**: automatically extracts per-version release notes from `CHANGELOG.md` when publishing GitHub releases.
+
+### Fixed
+- **ALAC Playback & Seeking**: prevented duplicate `tfdt` box injection across multi-`trun` fragments when `tfdt` is absent, and patched seek fragment sequence numbers to start at `0` so VLC avoids sequence discontinuities.
+
 ## [1.1.8] - 2026-11-17
 
 ### Added

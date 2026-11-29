@@ -63,7 +63,7 @@
         li.addEventListener('click', () => {
           Array.from(list.children).forEach(c => c.classList.remove('playing'));
           li.classList.add('playing');
-          audio.src = 'file://' + encodeURI(t.path);
+          audio.src = 'file://' + encodeURI(t.path).replace(/#/g, '%23').replace(/\?/g, '%3F');
           audio.play().catch(() => {});
         });
         list.appendChild(li);

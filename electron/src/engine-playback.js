@@ -1289,7 +1289,7 @@ function _showQualityPopup(anchorEl) {
         const hiRes = sampleRate > 48000 || bitDepth > 16;
         const khz   = sampleRate ? `${(sampleRate / 1000).toFixed(sampleRate % 1000 ? 1 : 0)} kHz` : '';
         const bits  = bitDepth && bitDepth > 16 ? `${bitDepth}-bit ` : '';
-        title  = hiRes ? 'Lossless' : 'Lossless';
+        title  = hiRes ? 'Hi-Res Lossless' : 'Lossless';
         detail = `${bits}${khz} ALAC`.trim();
     }
 
@@ -11029,6 +11029,17 @@ window.kappleGetQueueInfo = function () {
                 msg.textContent = `Downloading v${st.latestVersion || st.version} in background (${st.percent || 0}%)…`;
                 btn.textContent = 'Downloading…';
                 btn.disabled = true;
+            } else if (st?.status === 'error') {
+                msg.textContent = `Update failed${st.error ? `: ${st.error}` : '.'}`;
+                btn.textContent = 'Retry';
+                btn.disabled = false;
+                btn.onclick = () => {
+                    btn.disabled = true;
+                    btn.textContent = 'Checking…';
+                    window.kappleBridge?.updaterCheck?.(true).then(res => {
+                        if (res) renderStatus(res);
+                    }).catch(() => {});
+                };
             } else if (st?.isDev && st?.hasUpdate) {
                 msg.textContent = `New release v${st.latestVersion} available on GitHub.`;
                 btn.textContent = 'View Release';
@@ -11041,9 +11052,18 @@ window.kappleGetQueueInfo = function () {
             }
         }
 
-        window.kappleBridge?.onUpdateStatus?.(st => renderStatus(st));
+        const dlg = getDialog();
+        dlg._unsubUpdateStatus?.();
+        const unsub = window.kappleBridge?.onUpdateStatus?.(st => renderStatus(st)) || null;
+        dlg._unsubUpdateStatus = unsub;
+        if (unsub) {
+            dlg.addEventListener('close', () => {
+                if (dlg._unsubUpdateStatus === unsub) dlg._unsubUpdateStatus = null;
+                unsub();
+            }, { once: true });
+        }
         window.kappleBridge?.updaterCheck?.(false).then(st => {
-            if (st?.ready || st?.downloading) renderStatus(st);
+            if (st?.ready || st?.downloading || (st?.isDev && st?.hasUpdate) || st?.status === 'error') renderStatus(st);
         }).catch(() => {});
 
         btn.onclick = async () => {
