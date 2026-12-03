@@ -3,6 +3,13 @@
   "version": "1.1.9",
   "description": "Kapple Music, an Apple Music desktop client for Linux",
   "license": "MIT",
+  "author": "Kapy2003",
+  "contributors": [
+    {
+      "name": "SilentOne (Adam-desktop inspiration & MIT components)",
+      "url": "https://github.com/silentone12725/Adam-desktop"
+    }
+  ],
   "main": "main.mjs",
   "type": "module",
   "engines": {
@@ -31,7 +38,7 @@
   "build": {
     "appId": "io.github.Kapy2003.KappleMusic",
     "productName": "Kapple Music",
-    "copyright": "Copyright (c) Kapple Music contributors",
+    "copyright": "Copyright (c) 2026 Kapy2003; Portions Copyright (c) 2026 SilentOne",
     "files": [
       "**/*",
       "!node_modules/.bin",

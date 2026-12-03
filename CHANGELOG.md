@@ -6,6 +6,7 @@ Changelog, and releases are numbered MAJOR.MINOR.PATCH.
 ## [Unreleased]
 
 ### Changed
+- **License & Attribution**: preserved `Copyright (c) 2026 SilentOne` alongside `Copyright (c) 2026 Kapy2003` in `LICENSE`, and credited [Adam-desktop](https://github.com/silentone12725/Adam-desktop) (MIT License) for inspiration and shared MIT components in `README.md`, `CHANGELOG.md`, and `electron/package.json`.
 - **Dependencies**: updated Go modules (`mp4ff`, `m3u8`, `etree`, `resty`, `sqlite`, `golang.org/x/sys`) and npm packages (`electron` to `43.8.13` plus transitive lockfile updates).
 
 ### Fixed
@@ -118,4 +119,4 @@ Changelog, and releases are numbered MAJOR.MINOR.PATCH.
 ## [1.0.0] - 2026-11-07
 
 ### Added
-- **Release**: initial release of Kapple Music for Linux, featuring lossless ALAC up to 192kHz, visionOS glass UI, AppImage packaging, and automated CI/CD.
+- **Release**: initial release of Kapple Music for Linux (inspired by [Adam-desktop](https://github.com/silentone12725/Adam-desktop) and incorporating MIT-licensed components by SilentOne), featuring lossless ALAC up to 192kHz, visionOS glass UI, AppImage packaging, and automated CI/CD.

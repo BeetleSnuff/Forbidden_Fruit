@@ -393,6 +393,9 @@ Questions, bug reports, feature requests and polls live on the [Kapple Music Dis
 <details open>
 <summary>libraries and projects Kapple Music builds on</summary>
 
+**Inspiration & Acknowledgments**
+- [Adam-desktop](https://github.com/silentone12725/Adam-desktop) by SilentOne (`Copyright (c) 2026 SilentOne`, MIT License) — original inspiration and shared MIT-licensed components
+
 **Runtime**
 - [Electron](https://electronjs.org) — desktop shell
 - [libvlc](https://www.videolan.org/vlc/libvlc.html) — lossless audio playback, bundled as an audio-only subset
