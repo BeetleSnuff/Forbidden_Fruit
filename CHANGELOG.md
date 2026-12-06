@@ -22,6 +22,7 @@ Changelog, and releases are numbered MAJOR.MINOR.PATCH.
 - **Flatpak Playback Verification**: added package checks and a sandboxed startup smoke test for the bundled playback engine API.
 
 ### Fixed
+- **Flatpak Playback**: included VLC's missing `libidn.so.12` runtime dependency so the playback engine starts in the Flatpak runtime.
 - **Update Check**: deferred the async update check body until its promise is assigned, preventing the updater's `ReferenceError` race.
 
 ## [1.1.9] - 2026-11-21

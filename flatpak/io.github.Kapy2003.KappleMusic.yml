@@ -40,6 +40,7 @@ modules:
       - test -x electron/dist/linux-unpacked/resources/engine
       - test -f electron/dist/linux-unpacked/resources/libdrm_client.so
       - test -f electron/dist/linux-unpacked/resources/vlc/libvlc.so.5
+      - test -f electron/dist/linux-unpacked/resources/vlc/libidn.so.12
       - test -f electron/dist/linux-unpacked/resources/ffmpeg/bin/ffmpeg
       - cp -a electron/dist/linux-unpacked/. /app/lib/kapple-music/
       - install -Dm755 flatpak/kapple-music.sh /app/bin/kapple-music
