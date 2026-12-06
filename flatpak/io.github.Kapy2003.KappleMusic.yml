@@ -1,0 +1,72 @@
+app-id: io.github.Kapy2003.KappleMusic
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.node22
+  - org.freedesktop.Sdk.Extension.golang
+base: org.electronjs.Electron2.BaseApp
+base-version: '24.08'
+command: kapple-music
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --socket=pulseaudio
+  - --device=dri
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.freedesktop.ScreenSaver
+  - --talk-name=org.mpris.MediaPlayer2.*
+  - --own-name=org.mpris.MediaPlayer2.KappleMusic
+  - --filesystem=xdg-download
+  - --filesystem=xdg-music
+  - --filesystem=xdg-pictures
+  - --persist=.config/kapple-music
+  - --persist=.cache/kapple-music
+  - --env=ELECTRON_TRASH=gio
+build-options:
+  append-path: /usr/lib/sdk/node22/bin:/usr/lib/sdk/golang/bin
+  env:
+    PATH: /app/bin:/usr/bin:/usr/lib/sdk/node22/bin:/usr/lib/sdk/golang/bin
+    npm_config_nodedir: /usr/lib/sdk/node22
+modules:
+  - name: vlc
+    buildsystem: autotools
+    rm-configure: false
+    config-opts:
+      - --disable-static
+      - --enable-shared
+      - --disable-nls
+      - --disable-lua
+      - --disable-vlm
+      - --disable-dbus
+      - --disable-skins2
+      - --disable-ncurses
+      - --disable-qt
+      - --disable-svg
+      - --disable-v4l2
+      - --disable-xcb
+    sources:
+      - type: archive
+        url: https://download.videolan.org/pub/videolan/vlc/3.0.21/vlc-3.0.21.tar.xz
+        sha256: 24dbbe1d7dfaeea0994d5def0bbde200177347136dbfe573f5b6a4cee25afbb0
+  - name: kapple-music
+    buildsystem: simple
+    build-commands:
+      - make -C drm libdrm_client.so android-stubs
+      - npm ci --prefix electron
+      - npm --prefix electron run build:engine
+      - bash scripts/build-engine.sh electron/dist/resources -ldflags="-w -s" -trimpath
+      - KAPPLE_VLC_LIBDIR=/app/lib KAPPLE_VLC_PLUGINS=/app/lib/vlc/plugins bash scripts/bundle-vlc.sh --force
+      - npm --prefix electron exec electron-builder -- --linux dir --publish never
+      - install -Dm755 flatpak/kapple-music.sh /app/bin/kapple-music
+      - cp -a electron/dist/linux-unpacked/. /app/lib/kapple-music/
+      - install -Dm755 electron/dist/linux-unpacked/kapple-music /app/lib/kapple-music/kapple-music
+      - install -Dm755 flatpak/kapple-music.sh /app/bin/kapple-music
+      - install -Dm644 electron/icon.png /app/share/icons/hicolor/512x512/apps/io.github.Kapy2003.KappleMusic.png
+      - install -Dm644 flatpak/io.github.Kapy2003.KappleMusic.desktop /app/share/applications/io.github.Kapy2003.KappleMusic.desktop
+      - install -Dm644 flatpak/io.github.Kapy2003.KappleMusic.metainfo.xml /app/share/metainfo/io.github.Kapy2003.KappleMusic.metainfo.xml
+    sources:
+      - type: dir
+        path: ..

@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help fairplay build dev clean
+.PHONY: help fairplay build dev clean flatpak
 
 help:
 	@echo "Usage: make [target]"
@@ -8,6 +8,7 @@ help:
 	@echo "  build    : Build complete Linux package (DRM + Go Engine + Electron AppImage)"
 	@echo "  dev      : Launch local development instance"
 	@echo "  clean    : Remove build artifacts"
+	@echo "  flatpak  : Build and export the Fedora Silverblue Flatpak"
 
 fairplay:
 	$(MAKE) -C drm android-stubs
@@ -21,4 +22,7 @@ dev:
 
 clean:
 	bash scripts/clean.sh
+
+flatpak:
+	flatpak-builder --force-clean --install-deps-from=flathub build-dir flatpak/io.github.Kapy2003.KappleMusic.yml
 

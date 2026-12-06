@@ -117,7 +117,24 @@ A Wayland compositor with blur support (Hyprland, KWin) gives the best glass UI.
 
 ## Download & Install
 
-Two formats are available (both contain the same build):
+### Fedora Silverblue / Flatpak (recommended for immutable Fedora)
+
+Once the release is available on Flathub:
+
+```bash
+flatpak install flathub io.github.Kapy2003.KappleMusic
+flatpak run io.github.Kapy2003.KappleMusic
+```
+
+The Flatpak is source-built and bundles the existing Electron, Go engine, DRM, VLC, and FFmpeg components. Downloaded music, playlists, settings, caches, and FairPlay data continue to use the normal user-facing XDG directories and remain available across updates.
+
+To build the Flatpak locally:
+
+```bash
+make flatpak
+```
+
+Two non-Flatpak formats are available (both contain the same build):
 
 | | Format | Size | Best for |
 |:-:|---|--:|---|

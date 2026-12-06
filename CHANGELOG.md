@@ -8,6 +8,7 @@ Changelog, and releases are numbered MAJOR.MINOR.PATCH.
 ### Changed
 - **License & Attribution**: preserved `Copyright (c) 2026 SilentOne` alongside `Copyright (c) 2026 Kapy2003` in `LICENSE`, and credited [Adam-desktop](https://github.com/silentone12725/Adam-desktop) (MIT License) for inspiration and shared MIT components in `README.md`, `CHANGELOG.md`, and `electron/package.json`.
 - **Dependencies**: updated Go modules (`mp4ff`, `m3u8`, `etree`, `resty`, `sqlite`, `golang.org/x/sys`) and npm packages (`electron` to `43.8.13` plus transitive lockfile updates).
+- **Fedora Silverblue & Flatpak**: added a source-built Flatpak manifest, desktop metadata, Silverblue-compatible runtime permissions, and release-workflow publishing. Existing playback, DRM, downloads, themes, MPRIS, and system integration behavior is unchanged.
 
 ### Fixed
 - **AAC & CBCS Streaming**: prevented duplicate/missing `tfdt` injection and summed/shifted all `trun` boxes across multi-`trun` AAC fragments, eliminated concurrent `SegmentCache.Put` temp file races, and supported CMAF constant-IV full-sample CBCS fragments without a `senc` box (ISO/IEC 23000-19 §8.2.2.1).

@@ -32,7 +32,7 @@ jobs:
           cache: npm
           cache-dependency-path: electron/package-lock.json
       - name: Build dependencies
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libvlc-dev vlc zstd build-essential libcurl4-openssl-dev libssl-dev clang-15
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libvlc-dev vlc zstd build-essential libcurl4-openssl-dev libssl-dev clang-15 flatpak flatpak-builder
       # electron-builder rebuilds abstract-socket (optional dependency of dbus-next) against Electron
       # 43's V8 headers, which GCC 11 and 12 reject ("expected identifier before '__attribute__'");
       # V8 is written for Clang. Only C++ switches: the DRM library's C flags are GCC-specific with
@@ -77,6 +77,11 @@ jobs:
           f=$(ls electron/dist/Kapple-Music-*-x86_64.AppImage)
           scripts/repack-appimage.sh "$f" "$f.repacked"
           mv "$f.repacked" "$f"
+      - name: Build Flatpak
+        run: |
+          sudo flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak-builder --disable-rofiles-fuse --force-clean --repo=flatpak-repo --install-deps-from=flathub build-dir flatpak/io.github.Kapy2003.KappleMusic.yml
+          flatpak build-bundle flatpak-repo dist/io.github.Kapy2003.KappleMusic.flatpak io.github.Kapy2003.KappleMusic
       - name: Publish release and upload packages
         env:
           GH_TOKEN: ${{ github.token }}
@@ -106,8 +111,8 @@ jobs:
           fi
 
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" dist/kapple-music.run electron/dist/Kapple-Music-*-x86_64.AppImage --title "$TAG" $NOTES_ARG
+            gh release create "$TAG" dist/kapple-music.run electron/dist/Kapple-Music-*-x86_64.AppImage dist/io.github.Kapy2003.KappleMusic.flatpak --title "$TAG" $NOTES_ARG
           else
             [ -s "$NOTES_FILE" ] && gh release edit "$TAG" --notes-file "$NOTES_FILE"
-            gh release upload "$TAG" dist/kapple-music.run electron/dist/Kapple-Music-*-x86_64.AppImage --clobber
+            gh release upload "$TAG" dist/kapple-music.run electron/dist/Kapple-Music-*-x86_64.AppImage dist/io.github.Kapy2003.KappleMusic.flatpak --clobber
           fi
