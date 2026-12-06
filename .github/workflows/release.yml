@@ -79,7 +79,7 @@ jobs:
           mv "$f.repacked" "$f"
       - name: Build Flatpak
         run: |
-          sudo flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak-builder --user --disable-rofiles-fuse --force-clean --repo=flatpak-repo --install-deps-from=flathub build-dir flatpak/io.github.Kapy2003.KappleMusic.yml
           flatpak build-bundle flatpak-repo dist/io.github.Kapy2003.KappleMusic.flatpak io.github.Kapy2003.KappleMusic
       - name: Publish release and upload packages
