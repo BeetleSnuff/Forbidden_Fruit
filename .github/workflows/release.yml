@@ -104,7 +104,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
-          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+          export NOTES_FILE="$RUNNER_TEMP/release-notes.md"
           node -e '
             const fs = require("fs");
             const tag = process.env.TAG || "";
