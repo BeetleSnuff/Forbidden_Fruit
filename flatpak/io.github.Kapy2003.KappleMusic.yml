@@ -34,6 +34,10 @@ modules:
   - name: vlc
     buildsystem: autotools
     rm-configure: false
+    build-options:
+      env:
+        BUILDCC: gcc
+        CC: gcc
     config-opts:
       - --disable-static
       - --enable-shared
