@@ -24,5 +24,6 @@ clean:
 	bash scripts/clean.sh
 
 flatpak: build
+	convert electron/icon.png -resize 512x512 flatpak/io.github.Kapy2003.KappleMusic.png
 	flatpak-builder --user --force-clean --install-deps-from=flathub build-dir flatpak/io.github.Kapy2003.KappleMusic.yml
 

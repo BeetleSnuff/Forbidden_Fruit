@@ -32,7 +32,7 @@ jobs:
           cache: npm
           cache-dependency-path: electron/package-lock.json
       - name: Build dependencies
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libvlc-dev vlc zstd build-essential libcurl4-openssl-dev libssl-dev clang-15 elfutils appstream-compose flatpak flatpak-builder
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libvlc-dev vlc zstd build-essential libcurl4-openssl-dev libssl-dev clang-15 elfutils appstream-compose imagemagick flatpak flatpak-builder
       # electron-builder rebuilds abstract-socket (optional dependency of dbus-next) against Electron
       # 43's V8 headers, which GCC 11 and 12 reject ("expected identifier before '__attribute__'");
       # V8 is written for Clang. Only C++ switches: the DRM library's C flags are GCC-specific with
@@ -79,6 +79,7 @@ jobs:
           mv "$f.repacked" "$f"
       - name: Build Flatpak
         run: |
+          convert electron/icon.png -resize 512x512 flatpak/io.github.Kapy2003.KappleMusic.png
           flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak-builder --user --disable-rofiles-fuse --force-clean --repo=flatpak-repo --install-deps-from=flathub build-dir flatpak/io.github.Kapy2003.KappleMusic.yml
           flatpak build-bundle flatpak-repo dist/io.github.Kapy2003.KappleMusic.flatpak io.github.Kapy2003.KappleMusic
