@@ -51,6 +51,7 @@ modules:
       - --disable-svg
       - --disable-v4l2
       - --disable-xcb
+      - --disable-a52
     sources:
       - type: archive
         url: https://download.videolan.org/pub/videolan/vlc/3.0.21/vlc-3.0.21.tar.xz
