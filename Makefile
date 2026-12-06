@@ -24,5 +24,5 @@ clean:
 	bash scripts/clean.sh
 
 flatpak:
-	flatpak-builder --force-clean --install-deps-from=flathub build-dir flatpak/io.github.Kapy2003.KappleMusic.yml
+	flatpak-builder --user --force-clean --install-deps-from=flathub build-dir flatpak/io.github.Kapy2003.KappleMusic.yml
 
