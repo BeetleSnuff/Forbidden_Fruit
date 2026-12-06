@@ -82,12 +82,12 @@ jobs:
           convert electron/icon.png -resize 512x512 flatpak/io.github.Kapy2003.KappleMusic.png
           flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak-builder --user --disable-rofiles-fuse --force-clean --repo=flatpak-repo --install-deps-from=flathub build-dir flatpak/io.github.Kapy2003.KappleMusic.yml
-          flatpak-builder --user --run build-dir flatpak/io.github.Kapy2003.KappleMusic.yml /app/lib/kapple-music/resources/engine --api 20025 >"$RUNNER_TEMP/flatpak-engine.log" 2>&1 &
+          flatpak-builder --run build-dir flatpak/io.github.Kapy2003.KappleMusic.yml /app/lib/kapple-music/resources/engine --api 20025 >"$RUNNER_TEMP/flatpak-engine.log" 2>&1 &
           ENGINE_PID=$!
           trap 'kill "$ENGINE_PID" 2>/dev/null || true' EXIT
           ready=false
           for _ in $(seq 1 30); do
-            if curl --silent --show-error --insecure --fail https://127.0.0.1:20025/api/v1/drm/status >/dev/null; then ready=true; break; fi
+            if curl --silent --insecure --fail https://127.0.0.1:20025/api/v1/drm/status >/dev/null; then ready=true; break; fi
             sleep 1
           done
           if [ "$ready" != true ]; then cat "$RUNNER_TEMP/flatpak-engine.log"; exit 1; fi
