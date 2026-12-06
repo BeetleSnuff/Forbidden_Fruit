@@ -126,7 +126,7 @@ flatpak install flathub io.github.Kapy2003.KappleMusic
 flatpak run io.github.Kapy2003.KappleMusic
 ```
 
-The Flatpak is source-built and bundles the existing Electron, Go engine, DRM, VLC, and FFmpeg components. Downloaded music, playlists, settings, caches, and FairPlay data continue to use the normal user-facing XDG directories and remain available across updates.
+The Flatpak packages the existing Electron build and its bundled Go engine, DRM, VLC, and FFmpeg components. Downloaded music, playlists, settings, caches, and FairPlay data continue to use the normal user-facing XDG directories and remain available across updates.
 
 To build the Flatpak locally:
 
