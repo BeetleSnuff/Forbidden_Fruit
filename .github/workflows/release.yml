@@ -82,7 +82,11 @@ jobs:
           convert electron/icon.png -resize 512x512 flatpak/io.github.Kapy2003.KappleMusic.png
           flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak-builder --user --disable-rofiles-fuse --force-clean --repo=flatpak-repo --install-deps-from=flathub build-dir flatpak/io.github.Kapy2003.KappleMusic.yml
-          flatpak-builder --run build-dir flatpak/io.github.Kapy2003.KappleMusic.yml /app/lib/kapple-music/resources/engine --api 20025 >"$RUNNER_TEMP/flatpak-engine.log" 2>&1 &
+          flatpak-builder --run build-dir flatpak/io.github.Kapy2003.KappleMusic.yml env \
+            LD_LIBRARY_PATH=/app/lib/kapple-music/resources/vlc:/app/lib/kapple-music/resources/ffmpeg/lib \
+            VLC_PLUGIN_PATH=/app/lib/kapple-music/resources/vlc/plugins \
+            PATH=/app/lib/kapple-music/resources/ffmpeg/bin:/usr/bin \
+            /app/lib/kapple-music/resources/engine --api 20025 >"$RUNNER_TEMP/flatpak-engine.log" 2>&1 &
           ENGINE_PID=$!
           trap 'kill "$ENGINE_PID" 2>/dev/null || true' EXIT
           ready=false

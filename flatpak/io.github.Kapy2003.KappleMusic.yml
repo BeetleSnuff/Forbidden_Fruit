@@ -39,6 +39,8 @@ modules:
       - test -f electron/dist/linux-unpacked/kapple-music
       - test -x electron/dist/linux-unpacked/resources/engine
       - test -f electron/dist/linux-unpacked/resources/libdrm_client.so
+      - test -f electron/dist/linux-unpacked/resources/vlc/libvlc.so.5
+      - test -x electron/dist/linux-unpacked/resources/ffmpeg/bin/ffmpeg
       - cp -a electron/dist/linux-unpacked/. /app/lib/kapple-music/
       - install -Dm755 flatpak/kapple-music.sh /app/bin/kapple-music
       - install -Dm644 flatpak/io.github.Kapy2003.KappleMusic.png /app/share/icons/hicolor/512x512/apps/io.github.Kapy2003.KappleMusic.png
