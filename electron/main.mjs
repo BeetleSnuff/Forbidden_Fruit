@@ -1852,7 +1852,7 @@ async function startBackgroundUpdate(targetWin, force = false, { download = true
         if (!download || res.status !== 'available') return res;
     }
 
-    const p = (async () => {
+    const p = Promise.resolve().then(async () => {
         const prevStatus = _updaterState.status;
         _updaterState.error = null;
         try {
@@ -1957,7 +1957,7 @@ async function startBackgroundUpdate(targetWin, force = false, { download = true
             if (_updateCheckPromise === p) _updateCheckPromise = null;
         }
         return _updaterState;
-    })();
+    });
     _updateCheckPromise = p;
     return p;
 }

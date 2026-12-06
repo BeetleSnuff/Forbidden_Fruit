@@ -8,13 +8,21 @@ Changelog, and releases are numbered MAJOR.MINOR.PATCH.
 ### Changed
 - **License & Attribution**: preserved `Copyright (c) 2026 SilentOne` alongside `Copyright (c) 2026 Kapy2003` in `LICENSE`, and credited [Adam-desktop](https://github.com/silentone12725/Adam-desktop) (MIT License) for inspiration and shared MIT components in `README.md`, `CHANGELOG.md`, and `electron/package.json`.
 - **Dependencies**: updated Go modules (`mp4ff`, `m3u8`, `etree`, `resty`, `sqlite`, `golang.org/x/sys`) and npm packages (`electron` to `43.8.13` plus transitive lockfile updates).
-- **Fedora Silverblue & Flatpak**: added a source-built Flatpak manifest, desktop metadata, Silverblue-compatible runtime permissions, and release-workflow publishing. Existing playback, DRM, downloads, themes, MPRIS, and system integration behavior is unchanged.
+- **Fedora Silverblue & Flatpak**: added Flatpak packaging for the existing Linux build, desktop metadata, Silverblue-compatible runtime permissions, and release-workflow publishing. Existing playback, DRM, downloads, themes, MPRIS, and system integration behavior is unchanged.
 
 ### Fixed
 - **AAC & CBCS Streaming**: prevented duplicate/missing `tfdt` injection and summed/shifted all `trun` boxes across multi-`trun` AAC fragments, eliminated concurrent `SegmentCache.Put` temp file races, and supported CMAF constant-IV full-sample CBCS fragments without a `senc` box (ISO/IEC 23000-19 §8.2.2.1).
 - **HLS Master Playlists**: preserved standalone `#EXT-X-MEDIA` renditions not explicitly bound to an `#EXT-X-STREAM-INF` variant under `m3u8` `v0.12.1`.
 - **Background Updater & UI**: check updates once on launch and present a minimalist `Update` / `Not now` prompt instead of silently auto-downloading without consent, deduplicated concurrent update checks, emitted `updater:status` errors on failure, verified update artifact presence and used graceful `app.quit()` cleanup before relaunching, passed installed-mode updater paths via positional shell args, added `onUpdateStatus` unsubscribe cleanup in Settings, fixed the `'Hi-Res Lossless'` quality popup label, and encoded `#` and `?` in `offline.html` file URLs.
 - **Lossless DRM State Across Updates**: protected `drm/rootfs` (FairPlay libraries) in `config-cleanup.mjs` so startup/24h cleanup no longer deletes lossless libraries, refreshed FairPlay stubs/checksums during `.run` upgrades, unified dev/packaged `drmFilesDirPath()`, and retried auto-authentication if FairPlay libraries finish installing asynchronously after engine start.
+
+## [1.1.11] - 2026-12-06
+
+### Added
+- **Flatpak Playback Verification**: added package checks and a sandboxed startup smoke test for the bundled playback engine API.
+
+### Fixed
+- **Update Check**: deferred the async update check body until its promise is assigned, preventing the updater's `ReferenceError` race.
 
 ## [1.1.9] - 2026-11-21
 

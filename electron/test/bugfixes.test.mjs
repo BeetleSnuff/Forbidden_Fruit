@@ -33,6 +33,7 @@ describe('Bugfix regressions', () => {
     it('main.mjs checks updates once without auto-download, preserves lossless libs on update, and quits cleanly', () => {
         const main = fs.readFileSync(path.join(root, 'main.mjs'), 'utf8');
         assert.match(main, /let _updateCheckPromise = null;/);
+        assert.match(main, /const p = Promise\.resolve\(\)\.then\(async \(\) => \{/);
         assert.match(main, /startBackgroundUpdate\(win,\s*false,\s*\{\s*download:\s*false\s*\}\)/);
         assert.match(main, /ipcMain\.handle\('updater:download'/);
         assert.match(main, /existsSync\(updatePath\)/);

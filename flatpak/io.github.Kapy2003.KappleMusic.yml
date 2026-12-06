@@ -37,7 +37,8 @@ modules:
     buildsystem: simple
     build-commands:
       - test -f electron/dist/linux-unpacked/kapple-music
-      - test -d electron/dist/linux-unpacked/resources
+      - test -x electron/dist/linux-unpacked/resources/engine
+      - test -f electron/dist/linux-unpacked/resources/libdrm_client.so
       - cp -a electron/dist/linux-unpacked/. /app/lib/kapple-music/
       - install -Dm755 flatpak/kapple-music.sh /app/bin/kapple-music
       - install -Dm644 flatpak/io.github.Kapy2003.KappleMusic.png /app/share/icons/hicolor/512x512/apps/io.github.Kapy2003.KappleMusic.png
