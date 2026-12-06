@@ -9,6 +9,7 @@ base: org.electronjs.Electron2.BaseApp
 base-version: '25.08'
 command: kapple-music
 strip: false
+appstream-compose: false
 finish-args:
   - --share=network
   - --share=ipc
