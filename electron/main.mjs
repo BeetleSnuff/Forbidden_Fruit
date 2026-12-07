@@ -2290,7 +2290,7 @@ function createMprisPlayer() {
             supportedUriSchemes: [],
             supportedMimeTypes: ['audio/mpeg', 'audio/flac'],
             supportedInterfaces: ['player'],
-            desktopEntry: 'kapple-music',
+            desktopEntry: process.env.FLATPAK_ID || 'kapple-music',
         });
         // Don't set any properties here. Every setter emits PropertiesChanged
         // over D-Bus. sessionBus() connects synchronously but the D-Bus auth

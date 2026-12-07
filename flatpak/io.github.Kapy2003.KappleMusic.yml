@@ -20,7 +20,7 @@ finish-args:
   - --talk-name=org.freedesktop.Notifications
   - --talk-name=org.freedesktop.ScreenSaver
   - --talk-name=org.mpris.MediaPlayer2.*
-  - --own-name=org.mpris.MediaPlayer2.KappleMusic
+  - --own-name=org.mpris.MediaPlayer2.kapple_music
   - --filesystem=xdg-download
   - --filesystem=xdg-music
   - --filesystem=xdg-pictures

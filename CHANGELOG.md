@@ -16,6 +16,11 @@ Changelog, and releases are numbered MAJOR.MINOR.PATCH.
 - **Background Updater & UI**: check updates once on launch and present a minimalist `Update` / `Not now` prompt instead of silently auto-downloading without consent, deduplicated concurrent update checks, emitted `updater:status` errors on failure, verified update artifact presence and used graceful `app.quit()` cleanup before relaunching, passed installed-mode updater paths via positional shell args, added `onUpdateStatus` unsubscribe cleanup in Settings, fixed the `'Hi-Res Lossless'` quality popup label, and encoded `#` and `?` in `offline.html` file URLs.
 - **Lossless DRM State Across Updates**: protected `drm/rootfs` (FairPlay libraries) in `config-cleanup.mjs` so startup/24h cleanup no longer deletes lossless libraries, refreshed FairPlay stubs/checksums during `.run` upgrades, unified dev/packaged `drmFilesDirPath()`, and retried auto-authentication if FairPlay libraries finish installing asynchronously after engine start.
 
+## [1.1.12] - 2026-12-07
+
+### Fixed
+- **GNOME Media Controls**: allowed the exact MPRIS D-Bus name owned by the Flatpak and advertised the Flatpak desktop entry so GNOME Shell can discover and associate the native media controls.
+
 ## [1.1.11] - 2026-12-06
 
 ### Added
