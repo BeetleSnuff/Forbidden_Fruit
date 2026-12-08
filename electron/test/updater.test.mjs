@@ -134,6 +134,7 @@ test('applyAppImageUpdate returns not-appimage when running unpacked or outside 
 });
 
 test('detectInstallMode correctly classifies appimage, installed and dev modes', () => {
+    assert.equal(detectInstallMode({ envFlatpakId: 'io.github.Kapy2003.KappleMusic' }).mode, 'flatpak');
     assert.equal(detectInstallMode({ envAppImage: '/tmp/test.AppImage' }).mode, 'appimage');
 
     const tmpDir = path.join(os.tmpdir(), `kapple-detect-test-${Date.now()}`);
@@ -148,6 +149,20 @@ test('detectInstallMode correctly classifies appimage, installed and dev modes',
     } finally {
         if (existsSync(tmpDir)) rmSync(tmpDir, { recursive: true, force: true });
     }
+});
+
+test('checkAppUpdate leaves Flatpak updates to the system updater', async () => {
+    let fetchCount = 0;
+    const res = await checkAppUpdate({
+        currentVersion: '1.1.1',
+        envFlatpakId: 'io.github.Kapy2003.KappleMusic',
+        netFetch: async () => { fetchCount++; throw new Error('must not fetch release assets'); },
+        force: true,
+    });
+    assert.equal(res.hasUpdate, false);
+    assert.equal(res.installMode, 'flatpak');
+    assert.equal(res.isFlatpak, true);
+    assert.equal(fetchCount, 0);
 });
 
 test('downloadAsset reports progress and marks file executable', async () => {

@@ -21,11 +21,15 @@ export function isNewerVersion(remote, local) {
 
 /**
  * Detect how the app was packaged and launched:
+ * - 'flatpak': running in a Flatpak; updates are managed by the system
  * - 'appimage': running from a portable .AppImage file
  * - 'installed': running an installed build (resources/BUILD_INFO present, e.g. ~/.local/lib/kapple-music)
  * - 'dev': running unpacked from git/source via electron .
  */
-export function detectInstallMode({ envAppImage = process.env.APPIMAGE, execPath = process.execPath } = {}) {
+export function detectInstallMode({ envFlatpakId = process.env.FLATPAK_ID, envAppImage = process.env.APPIMAGE, execPath = process.execPath } = {}) {
+    if (envFlatpakId) {
+        return { mode: 'flatpak', path: execPath };
+    }
     if (envAppImage) {
         return { mode: 'appimage', path: envAppImage };
     }
@@ -43,7 +47,20 @@ let _lastUpdateCheckMs = 0;
  * Check for newer releases via GitHub Releases API.
  * Throttled to once per 24 hours unless force = true.
  */
-export async function checkAppUpdate({ currentVersion, netFetch, force = false, envAppImage = process.env.APPIMAGE, execPath = process.execPath }) {
+export async function checkAppUpdate({ currentVersion, netFetch, force = false, envFlatpakId = process.env.FLATPAK_ID, envAppImage = process.env.APPIMAGE, execPath = process.execPath }) {
+    const install = detectInstallMode({ envFlatpakId, envAppImage, execPath });
+    if (install.mode === 'flatpak') {
+        return {
+            hasUpdate: false,
+            currentVersion,
+            installMode: 'flatpak',
+            isFlatpak: true,
+            isAppImage: false,
+            isInstalled: false,
+            isDev: false,
+        };
+    }
+
     const now = Date.now();
     if (!force && _cachedUpdateInfo && (now - _lastUpdateCheckMs < 24 * 60 * 60 * 1000)) {
         return _cachedUpdateInfo;
@@ -61,7 +78,6 @@ export async function checkAppUpdate({ currentVersion, netFetch, force = false, 
         const tag = data.tag_name || '';
         const newer = isNewerVersion(tag, currentVersion);
 
-        const install = detectInstallMode({ envAppImage, execPath });
         let asset = null;
         if (Array.isArray(data.assets)) {
             if (install.mode === 'appimage') {

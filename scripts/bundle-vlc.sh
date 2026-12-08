@@ -16,7 +16,7 @@ SRC="${KAPPLE_VLC_PLUGINS:-${ADAM_VLC_PLUGINS:-$LIBDIR/vlc/plugins}}"
 if [ "${1:-}" = "--force" ]; then
     rm -rf "$DEST"
 fi
-if [ -f "$DEST/libvlc.so.5" ] && [ -d "$DEST/plugins" ]; then
+if [ -f "$DEST/libvlc.so.5" ] && [ -d "$DEST/plugins" ] && [ -f "$DEST/libidn.so.12" ]; then
     echo "VLC already bundled: $(du -sh "$DEST" | cut -f1)"
     exit 0
 fi

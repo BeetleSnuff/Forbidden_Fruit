@@ -21,6 +21,7 @@ import crypto from 'crypto';
 import { hasSessionBus, mprisRetryDelay, IS_LINUX, configRoot, engineFileName, engineLibEnv, discordIpcPaths, yamlStr, migrateLegacyConfig, migrateStoreKeys } from './platform.mjs';
 import { parseLink, isLinkArg } from './deeplink.mjs';
 import { createLinkSchemeManager } from './link-schemes.mjs';
+import { isWithinAllowedRoots } from './flatpak-paths.mjs';
 import { resolveThemeMode } from './theme-mode.mjs';
 import { BUILTIN_PRESETS, defaultPalette, migrateThemePrefs, sanitizePalette, sanitizePreset } from './theme-presets.mjs';
 import { writeFileAtomicSync, writeFileAtomic } from './atomic-write.mjs';
@@ -1783,6 +1784,12 @@ ipcMain.handle('dialog:choose-download-dir', async () => {
         properties: ['openDirectory', 'createDirectory'],
     });
     if (!canceled && filePaths[0]) {
+        const allowedRoots = ['downloads', 'music', 'pictures'].map(name => app.getPath(name));
+        if (process.env.FLATPAK_ID && !isWithinAllowedRoots(filePaths[0], allowedRoots)) {
+            const message = 'Flatpak can only write to folders inside Downloads, Music, or Pictures. Choose a folder within one of those locations.';
+            await dialog.showMessageBox(win, { type: 'warning', title: 'Folder not available', message });
+            return { canceled: true, filePaths: [], error: message };
+        }
         // The engine confines exports to the home folder; a folder picked here is the
         // user's own choice, so record it where only this process can write.
         try {

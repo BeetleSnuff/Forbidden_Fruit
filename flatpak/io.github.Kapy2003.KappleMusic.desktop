@@ -1,7 +1,7 @@
 [Desktop Entry]
 Name=Kapple Music
 Comment=Unofficial Apple Music desktop client
-Exec=kapple-music
+Exec=kapple-music %u
 Icon=io.github.Kapy2003.KappleMusic
 Terminal=false
 Type=Application
