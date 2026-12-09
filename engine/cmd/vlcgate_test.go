@@ -35,6 +35,37 @@ func TestVLCGateConcurrent(t *testing.T) {
 	wg.Wait()
 }
 
+func TestVLCGateRejectsSupersededLoad(t *testing.T) {
+	var g vlcGate
+	old := g.beginLoad()
+	current := g.beginLoad()
+	called, err := g.load(old, "old", func() error {
+		t.Fatal("superseded load attached")
+		return nil
+	})
+	if called || err != nil {
+		t.Fatalf("superseded load result = (%v, %v), want (false, nil)", called, err)
+	}
+	called, err = g.load(current, "current", func() error { return nil })
+	if !called || err != nil || !g.owns("current") {
+		t.Fatalf("current load result = (%v, %v), owns current = %v", called, err, g.owns("current"))
+	}
+}
+
+func TestVLCGateStopRejectsPendingLoad(t *testing.T) {
+	var g vlcGate
+	pending := g.beginLoad()
+	stopped := false
+	g.stop(func() { stopped = true })
+	called, err := g.load(pending, "old", func() error {
+		t.Fatal("pending load attached after stop")
+		return nil
+	})
+	if !stopped || called || err != nil || g.owns("old") {
+		t.Fatalf("stop state = stopped:%v, load:(%v, %v), owns old:%v", stopped, called, err, g.owns("old"))
+	}
+}
+
 func TestParseSeekSeconds(t *testing.T) {
 	for in, want := range map[string]bool{
 		"0": true, "12.5": true, "1e3": true,

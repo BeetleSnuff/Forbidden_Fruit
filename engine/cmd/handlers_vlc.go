@@ -69,6 +69,7 @@ func (s *APIServer) handleVLCLoad(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "session not found or expired", http.StatusNotFound)
 		return
 	}
+	loadGen := s.vlcGate.beginLoad()
 	// The player is about to wait on this session's bytes: let its download go first.
 	// Nothing to protect when the file is cached or the download is already well ahead.
 	hold := true
@@ -116,17 +117,33 @@ func (s *APIServer) handleVLCLoad(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		err = s.vlcPlayer.LoadSource(src)
+		var current bool
+		current, err = s.vlcGate.load(loadGen, req.SessionID, func() error {
+			return s.vlcPlayer.LoadSource(src)
+		})
+		if !current {
+			src.Abort()
+			src.Close()
+			s.alac.done(req.SessionID)
+			http.Error(w, "load superseded", http.StatusConflict)
+			return
+		}
 	} else {
 		url := fmt.Sprintf("http://127.0.0.1:%d/api/v1/playback/%s/audio", s.port, req.SessionID)
 		log.Printf("[vlc] load url=%s startMs=%d (no disk cache)", url, req.StartMs)
-		err = s.vlcPlayer.Load(url)
+		var current bool
+		current, err = s.vlcGate.load(loadGen, req.SessionID, func() error {
+			return s.vlcPlayer.Load(url)
+		})
+		if !current {
+			http.Error(w, "load superseded", http.StatusConflict)
+			return
+		}
 	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.vlcGate.set(req.SessionID)
 	// If a specific start position was requested, seek there after VLC reaches
 	// playing state. SetTime is async and polls until VLC is ready.
 	if req.StartMs > 0 {
@@ -207,8 +224,7 @@ func (s *APIServer) handleVLCStop(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "libvlc not available", http.StatusServiceUnavailable)
 		return
 	}
-	s.vlcGate.clear()
-	s.vlcPlayer.Stop()
+	s.vlcGate.stop(s.vlcPlayer.Stop)
 	w.WriteHeader(http.StatusOK)
 }
 
