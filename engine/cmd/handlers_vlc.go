@@ -109,6 +109,8 @@ func (s *APIServer) handleVLCLoad(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if err != nil && err != context.DeadlineExceeded {
+				src.Abort()
+				src.Close()
 				s.alac.done(req.SessionID)
 				http.Error(w, err.Error(), http.StatusBadGateway)
 				return
