@@ -69,7 +69,7 @@ func (s *APIServer) handleVLCLoad(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "session not found or expired", http.StatusNotFound)
 		return
 	}
-	loadGen := s.vlcGate.beginLoad()
+	loadGeneration := s.vlcGate.beginLoad()
 	// The player is about to wait on this session's bytes: let its download go first.
 	// Nothing to protect when the file is cached or the download is already well ahead.
 	hold := true
@@ -90,6 +90,7 @@ func (s *APIServer) handleVLCLoad(w http.ResponseWriter, r *http.Request) {
 	if src == nil {
 		s.alac.done(req.SessionID) // served over HTTP (no cache); nothing of ours to wait for
 	}
+	var load func() error
 	if src != nil {
 		vlog.Printf("[vlc] load in-process session=%s startMs=%d", req.SessionID, req.StartMs)
 		// Do not let libvlc start decoding on the first few hundred kilobytes.
@@ -117,38 +118,34 @@ func (s *APIServer) handleVLCLoad(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		var current bool
-		current, err = s.vlcGate.load(loadGen, req.SessionID, func() error {
-			return s.vlcPlayer.LoadSource(src)
-		})
-		if !current {
-			src.Abort()
-			src.Close()
-			s.alac.done(req.SessionID)
-			http.Error(w, "load superseded", http.StatusConflict)
-			return
-		}
+		load = func() error { return s.vlcPlayer.LoadSource(src) }
 	} else {
 		url := fmt.Sprintf("http://127.0.0.1:%d/api/v1/playback/%s/audio", s.port, req.SessionID)
 		log.Printf("[vlc] load url=%s startMs=%d (no disk cache)", url, req.StartMs)
-		var current bool
-		current, err = s.vlcGate.load(loadGen, req.SessionID, func() error {
-			return s.vlcPlayer.Load(url)
-		})
-		if !current {
-			http.Error(w, "load superseded", http.StatusConflict)
-			return
-		}
+		load = func() error { return s.vlcPlayer.Load(url) }
 	}
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	attached, loadErr := s.vlcGate.loadIfCurrent(loadGeneration, req.SessionID, func() error {
+		if err := load(); err != nil {
+			return err
+		}
+		if req.StartMs > 0 {
+			s.vlcPlayer.SetTime(req.StartMs)
+			log.Printf("[vlc] SetTime startMs=%d queued after load", req.StartMs)
+		}
+		return nil
+	})
+	if !attached {
+		if src != nil {
+			src.Abort()
+			src.Close()
+			s.alac.done(req.SessionID)
+		}
+		http.Error(w, "load superseded", http.StatusConflict)
 		return
 	}
-	// If a specific start position was requested, seek there after VLC reaches
-	// playing state. SetTime is async and polls until VLC is ready.
-	if req.StartMs > 0 {
-		s.vlcPlayer.SetTime(req.StartMs)
-		log.Printf("[vlc] SetTime startMs=%d queued after load", req.StartMs)
+	if loadErr != nil {
+		http.Error(w, loadErr.Error(), http.StatusInternalServerError)
+		return
 	}
 
 	w.WriteHeader(http.StatusOK)

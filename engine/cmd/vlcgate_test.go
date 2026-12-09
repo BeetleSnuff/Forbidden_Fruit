@@ -10,17 +10,57 @@ func TestVLCGate(t *testing.T) {
 	if g.owns("") || g.owns("a") {
 		t.Fatal("fresh gate must own nothing")
 	}
-	g.set("a")
+	first := g.beginLoad()
+	attached, err := g.loadIfCurrent(first, "a", func() error { return nil })
+	if err != nil || !attached {
+		t.Fatalf("current load: attached=%v err=%v", attached, err)
+	}
 	if !g.owns("a") || g.owns("b") || g.owns("") {
 		t.Fatal("only the current session may drive the player")
 	}
-	g.set("b")
+	second := g.beginLoad()
+	attached, err = g.loadIfCurrent(second, "b", func() error { return nil })
+	if err != nil || !attached {
+		t.Fatalf("newer load: attached=%v err=%v", attached, err)
+	}
 	if g.owns("a") {
 		t.Fatal("a superseded session must be rejected")
 	}
-	g.clear()
+	stopped := false
+	g.stop(func() { stopped = true })
+	if !stopped {
+		t.Fatal("stop callback was not called")
+	}
 	if g.owns("b") {
 		t.Fatal("cleared gate must own nothing")
+	}
+}
+
+func TestVLCGateRejectsSupersededPendingLoad(t *testing.T) {
+	var g vlcGate
+	pending := g.beginLoad()
+	g.beginLoad()
+
+	called := false
+	attached, err := g.loadIfCurrent(pending, "old", func() error {
+		called = true
+		return nil
+	})
+	if err != nil || attached || called {
+		t.Fatalf("stale load attached=%v called=%v err=%v", attached, called, err)
+	}
+	if g.owns("old") {
+		t.Fatal("stale load must not take ownership")
+	}
+
+	current := g.beginLoad()
+	g.stop(func() {})
+	attached, err = g.loadIfCurrent(current, "stopped", func() error {
+		called = true
+		return nil
+	})
+	if err != nil || attached || called {
+		t.Fatalf("load invalidated by stop attached=%v called=%v err=%v", attached, called, err)
 	}
 }
 
@@ -29,41 +69,10 @@ func TestVLCGateConcurrent(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := 0; i < 50; i++ {
 		wg.Add(2)
-		go func() { defer wg.Done(); g.set("x") }()
+		go func() { defer wg.Done(); g.beginLoad() }()
 		go func() { defer wg.Done(); _ = g.owns("x") }()
 	}
 	wg.Wait()
-}
-
-func TestVLCGateRejectsSupersededLoad(t *testing.T) {
-	var g vlcGate
-	old := g.beginLoad()
-	current := g.beginLoad()
-	called, err := g.load(old, "old", func() error {
-		t.Fatal("superseded load attached")
-		return nil
-	})
-	if called || err != nil {
-		t.Fatalf("superseded load result = (%v, %v), want (false, nil)", called, err)
-	}
-	called, err = g.load(current, "current", func() error { return nil })
-	if !called || err != nil || !g.owns("current") {
-		t.Fatalf("current load result = (%v, %v), owns current = %v", called, err, g.owns("current"))
-	}
-}
-
-func TestVLCGateStopRejectsPendingLoad(t *testing.T) {
-	var g vlcGate
-	pending := g.beginLoad()
-	stopped := false
-	g.stop(func() { stopped = true })
-	called, err := g.load(pending, "old", func() error {
-		t.Fatal("pending load attached after stop")
-		return nil
-	})
-	if !stopped || called || err != nil || g.owns("old") {
-		t.Fatalf("stop state = stopped:%v, load:(%v, %v), owns old:%v", stopped, called, err, g.owns("old"))
-	}
 }
 
 func TestParseSeekSeconds(t *testing.T) {
