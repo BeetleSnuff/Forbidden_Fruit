@@ -101,8 +101,14 @@ func (s *APIServer) handleVLCLoad(w http.ResponseWriter, r *http.Request) {
 			ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 			defer cancel()
 			const vlcStartupBytes = 512 << 10
-			if err := prebuffer.WaitForBytes(ctx, vlcStartupBytes); err != nil &&
-				err != context.DeadlineExceeded && err != context.Canceled {
+			err := prebuffer.WaitForBytes(ctx, vlcStartupBytes)
+			if r.Context().Err() != nil {
+				src.Abort()
+				src.Close()
+				s.alac.done(req.SessionID)
+				return
+			}
+			if err != nil && err != context.DeadlineExceeded {
 				s.alac.done(req.SessionID)
 				http.Error(w, err.Error(), http.StatusBadGateway)
 				return
