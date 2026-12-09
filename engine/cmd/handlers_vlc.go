@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"engine/core/vlc"
 	"engine/internal/vlog"
@@ -89,6 +91,23 @@ func (s *APIServer) handleVLCLoad(w http.ResponseWriter, r *http.Request) {
 	}
 	if src != nil {
 		vlog.Printf("[vlc] load in-process session=%s startMs=%d", req.SessionID, req.StartMs)
+		// Do not let libvlc start decoding on the first few hundred kilobytes.
+		// An active StreamingReader supplies data as the foreground download
+		// grows; starting sooner makes VLC alternate between decoding and running
+		// dry, audible as sputtering at the beginning of an ALAC track.
+		if prebuffer, ok := src.(interface {
+			WaitForBytes(context.Context, int64) error
+		}); ok {
+			ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+			defer cancel()
+			const vlcStartupBytes = 512 << 10
+			if err := prebuffer.WaitForBytes(ctx, vlcStartupBytes); err != nil &&
+				err != context.DeadlineExceeded && err != context.Canceled {
+				s.alac.done(req.SessionID)
+				http.Error(w, err.Error(), http.StatusBadGateway)
+				return
+			}
+		}
 		err = s.vlcPlayer.LoadSource(src)
 	} else {
 		url := fmt.Sprintf("http://127.0.0.1:%d/api/v1/playback/%s/audio", s.port, req.SessionID)
