@@ -49,18 +49,6 @@ let _lastUpdateCheckMs = 0;
  */
 export async function checkAppUpdate({ currentVersion, netFetch, force = false, envFlatpakId = process.env.FLATPAK_ID, envAppImage = process.env.APPIMAGE, execPath = process.execPath }) {
     const install = detectInstallMode({ envFlatpakId, envAppImage, execPath });
-    if (install.mode === 'flatpak') {
-        return {
-            hasUpdate: false,
-            currentVersion,
-            installMode: 'flatpak',
-            isFlatpak: true,
-            isAppImage: false,
-            isInstalled: false,
-            isDev: false,
-        };
-    }
-
     const now = Date.now();
     if (!force && _cachedUpdateInfo && (now - _lastUpdateCheckMs < 24 * 60 * 60 * 1000)) {
         return _cachedUpdateInfo;
@@ -80,7 +68,11 @@ export async function checkAppUpdate({ currentVersion, netFetch, force = false, 
 
         let asset = null;
         if (Array.isArray(data.assets)) {
-            if (install.mode === 'appimage') {
+            if (install.mode === 'flatpak') {
+                // Standalone Flatpak bundles have no embedded update remote.
+                // Report newer releases, but do not present a bundle as an in-app asset update.
+                asset = null;
+            } else if (install.mode === 'appimage') {
                 asset = data.assets.find(a => a.name?.endsWith('.AppImage'));
             } else if (install.mode === 'installed') {
                 asset = data.assets.find(a => a.name?.endsWith('.run')) || data.assets.find(a => a.name?.endsWith('.AppImage'));
@@ -100,6 +92,7 @@ export async function checkAppUpdate({ currentVersion, netFetch, force = false, 
             assetUrl: asset?.browser_download_url || null,
             assetSize: asset?.size || 0,
             installMode: install.mode,
+            isFlatpak: install.mode === 'flatpak',
             isAppImage: install.mode === 'appimage',
             isInstalled: install.mode === 'installed',
             isDev: install.mode === 'dev',

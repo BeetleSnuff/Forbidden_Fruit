@@ -1887,6 +1887,21 @@ async function startBackgroundUpdate(targetWin, force = false, { download = true
                 return _updaterState;
             }
 
+            if (info.isFlatpak) {
+                _updaterState.status = 'available';
+                if (targetWin && !targetWin.isDestroyed()) {
+                    targetWin.webContents.send('updater:available', { ...info, ready: false });
+                    targetWin.webContents.send('updater:status', {
+                        status: 'available',
+                        hasUpdate: true,
+                        latestVersion: info.latestVersion,
+                        assetUrl: null,
+                        manualUpgrade: true,
+                    });
+                }
+                return _updaterState;
+            }
+
             if (!download) {
                 _updaterState.status = 'available';
                 if (targetWin && !targetWin.isDestroyed()) {
@@ -3066,6 +3081,19 @@ function createTray() {
                         message: `Kapple Music v${st.info?.latestVersion} is downloading in the background (${st.percent || 0}%).`,
                     });
                 } else if (st?.info?.hasUpdate) {
+                    if (st.info.isFlatpak) {
+                        const { response } = await dialog.showMessageBox(win, {
+                            type: 'question',
+                            buttons: ['Open Release', 'Not Now'],
+                            defaultId: 0,
+                            cancelId: 1,
+                            title: 'Update Available',
+                            message: `Kapple Music v${st.info.latestVersion} is available.`,
+                            detail: 'Standalone Flatpak bundles cannot update automatically. Open the release page to download the new .flatpak bundle and install it manually.',
+                        });
+                        if (response === 0) applyUpdate();
+                        return;
+                    }
                     const { response } = await dialog.showMessageBox(win, {
                         type: 'question',
                         buttons: ['Update', 'Not Now'],
