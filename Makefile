@@ -27,5 +27,6 @@ flatpak: build
 	convert electron/icon.png -resize 512x512 flatpak/io.github.Kapy2003.KappleMusic.png
 	flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 	flatpak-builder --user --force-clean --repo=flatpak-repo --install-deps-from=flathub build-dir flatpak/io.github.Kapy2003.KappleMusic.yml
+	mkdir -p dist
 	flatpak build-bundle flatpak-repo dist/io.github.Kapy2003.KappleMusic.flatpak io.github.Kapy2003.KappleMusic
 
