@@ -90,12 +90,13 @@ jobs:
         run: |
           flatpak install --user --noninteractive "dist/$FLATPAK_APP_ID.flatpak"
           flatpak run --command=sh "$FLATPAK_APP_ID" -ec '
-            command -v kapple-music zypak-wrapper
+            command -v kapple-music
+            command -v zypak-wrapper
             resources=/app/lib/kapple-music/resources
             export LD_LIBRARY_PATH="$resources/vlc:$resources/ffmpeg/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
             export VLC_PLUGIN_PATH="$resources/vlc/plugins"
             export PATH="$resources/ffmpeg/bin:$PATH"
-            ffmpeg -version
+            "$resources/ffmpeg/bin/ffmpeg" -version
             exec "$resources/engine" --api 20025
           ' >"$RUNNER_TEMP/flatpak-engine.log" 2>&1 &
           engine_pid=$!
