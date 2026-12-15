@@ -14,6 +14,7 @@ func (g *vlcGate) beginLoad() uint64 {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.generation++
+	g.cur = ""
 	return g.generation
 }
 
