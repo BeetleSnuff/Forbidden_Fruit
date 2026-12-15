@@ -185,6 +185,32 @@ test('checkAppUpdate reports Flatpak releases without offering an automatic bund
     assert.equal(fetchCount, 1);
 });
 
+test('checkAppUpdate ignores releases without a Flatpak bundle in Flatpak mode', async () => {
+    const mockFetch = async () => ({
+        ok: true,
+        json: async () => ({
+            tag_name: 'v1.2.0',
+            assets: [{ name: 'Kapple-Music-1.2.0-x86_64.AppImage', browser_download_url: 'https://example.com/KappleMusic.AppImage' }],
+        }),
+    });
+    const appImage = await checkAppUpdate({
+        currentVersion: '1.1.1',
+        envAppImage: '/tmp/test.AppImage',
+        netFetch: mockFetch,
+        force: true,
+    });
+    assert.equal(appImage.hasUpdate, true);
+
+    const flatpak = await checkAppUpdate({
+        currentVersion: '1.1.1',
+        envFlatpakId: 'io.github.Kapy2003.KappleMusic',
+        netFetch: mockFetch,
+    });
+    assert.equal(flatpak.installMode, 'flatpak');
+    assert.equal(flatpak.hasUpdate, false);
+    assert.equal(flatpak.assetUrl, null);
+});
+
 test('downloadAsset reports progress and marks file executable', async () => {
     const tmpDir = path.join(os.tmpdir(), `kapple-download-test-${Date.now()}`);
     mkdirSync(tmpDir, { recursive: true });

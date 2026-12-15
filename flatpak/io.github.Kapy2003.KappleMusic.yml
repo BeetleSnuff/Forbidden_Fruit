@@ -1,15 +1,15 @@
+# Wraps the unpacked x86_64 Electron build produced by make flatpak or the release workflow.
 app-id: io.github.Kapy2003.KappleMusic
 runtime: org.freedesktop.Platform
 runtime-version: '25.08'
 sdk: org.freedesktop.Sdk
-sdk-extensions:
-  - org.freedesktop.Sdk.Extension.node22
-  - org.freedesktop.Sdk.Extension.golang
 base: org.electronjs.Electron2.BaseApp
 base-version: '25.08'
 command: kapple-music
-strip: false
+# Older Flatpak Builder releases require a legacy compose tool in the SDK.
 appstream-compose: false
+build-options:
+  no-debuginfo: true
 finish-args:
   - --share=network
   - --share=ipc
@@ -19,34 +19,37 @@ finish-args:
   - --device=dri
   - --talk-name=org.freedesktop.Notifications
   - --talk-name=org.freedesktop.ScreenSaver
-  - --talk-name=org.mpris.MediaPlayer2.*
+  - --talk-name=org.kde.StatusNotifierWatcher
   - --own-name=org.mpris.MediaPlayer2.kapple_music
   - --filesystem=xdg-download
   - --filesystem=xdg-music
   - --filesystem=xdg-pictures
-  - --persist=.config/kapple-music
-  - --persist=.cache/kapple-music
   - --env=ELECTRON_TRASH=gio
-build-options:
-  append-path: /usr/lib/sdk/node22/bin:/usr/lib/sdk/golang/bin
-  env:
-    PATH: /app/bin:/usr/bin:/usr/lib/sdk/node22/bin:/usr/lib/sdk/golang/bin
-    npm_config_nodedir: /usr/lib/sdk/node22
 modules:
   - name: kapple-music
     buildsystem: simple
     build-commands:
-      - test -f electron/dist/linux-unpacked/kapple-music
-      - test -x electron/dist/linux-unpacked/resources/engine
-      - test -f electron/dist/linux-unpacked/resources/libdrm_client.so
-      - test -f electron/dist/linux-unpacked/resources/vlc/libvlc.so.5
-      - test -f electron/dist/linux-unpacked/resources/vlc/libidn.so.12
-      - test -f electron/dist/linux-unpacked/resources/ffmpeg/bin/ffmpeg
-      - cp -a electron/dist/linux-unpacked/. /app/lib/kapple-music/
-      - install -Dm755 flatpak/kapple-music.sh /app/bin/kapple-music
-      - install -Dm644 flatpak/io.github.Kapy2003.KappleMusic.png /app/share/icons/hicolor/512x512/apps/io.github.Kapy2003.KappleMusic.png
-      - install -Dm644 flatpak/io.github.Kapy2003.KappleMusic.desktop /app/share/applications/io.github.Kapy2003.KappleMusic.desktop
-      - install -Dm644 flatpak/io.github.Kapy2003.KappleMusic.metainfo.xml /app/share/metainfo/io.github.Kapy2003.KappleMusic.metainfo.xml
+      - test -x unpacked/kapple-music
+      - test -f unpacked/resources/app.asar
+      - test -x unpacked/resources/engine
+      - test -f unpacked/resources/libdrm_client.so
+      - test -f unpacked/resources/vlc/libvlc.so.5
+      - mkdir -p /app/lib/kapple-music
+      - cp -a unpacked/. /app/lib/kapple-music/
+      - chmod 755 /app/lib/kapple-music/resources/ffmpeg/bin/ffmpeg
+      - install -Dm755 kapple-music.sh /app/bin/kapple-music
+      - install -Dm644 io.github.Kapy2003.KappleMusic.png /app/share/icons/hicolor/512x512/apps/io.github.Kapy2003.KappleMusic.png
+      - install -Dm644 io.github.Kapy2003.KappleMusic.desktop /app/share/applications/io.github.Kapy2003.KappleMusic.desktop
+      - install -Dm644 io.github.Kapy2003.KappleMusic.metainfo.xml /app/share/metainfo/io.github.Kapy2003.KappleMusic.metainfo.xml
     sources:
       - type: dir
-        path: ..
+        path: ../electron/dist/linux-unpacked
+        dest: unpacked
+      - type: file
+        path: kapple-music.sh
+      - type: file
+        path: io.github.Kapy2003.KappleMusic.png
+      - type: file
+        path: io.github.Kapy2003.KappleMusic.desktop
+      - type: file
+        path: io.github.Kapy2003.KappleMusic.metainfo.xml

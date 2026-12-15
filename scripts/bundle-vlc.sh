@@ -10,13 +10,15 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 DEST="$REPO/electron/dist/resources/vlc"
-LIBDIR="${KAPPLE_VLC_LIBDIR:-/usr/lib}"
+LIBDIR="${KAPPLE_VLC_LIBDIR:-$(pkg-config --variable=libdir libvlc 2>/dev/null || true)}"
+LIBDIR="${LIBDIR:-/usr/lib}"
 SRC="${KAPPLE_VLC_PLUGINS:-$LIBDIR/vlc/plugins}"
 
 if [ "${1:-}" = "--force" ]; then
     rm -rf "$DEST"
 fi
-if [ -f "$DEST/libvlc.so.5" ] && [ -d "$DEST/plugins" ] && [ -f "$DEST/libidn.so.12" ]; then
+if [ -f "$DEST/libvlc.so.5" ] && [ -d "$DEST/plugins" ] &&
+    { [ -f "$DEST/libidn.so.12" ] || [ ! -e "$LIBDIR/libidn.so.12" ]; }; then
     echo "VLC already bundled: $(du -sh "$DEST" | cut -f1)"
     exit 0
 fi
@@ -110,13 +112,13 @@ done
 FFLIB="$REPO/third_party/ffmpeg/lib"
 [ -d "$FFLIB" ] || { echo "error: $FFLIB is missing (git lfs pull?)" >&2; exit 1; }
 bad=0
-for plug in "$P/codec/libavcodec_plugin.so" "$P/demux/libavformat_plugin.so" "$P/audio_output/libpulse_plugin.so"; do
-    [ -f "$plug" ] || continue
-    out="$(LD_LIBRARY_PATH="$DEST:$FFLIB" ldd "$plug" 2>/dev/null)"
-    for dep in libavcodec libavformat libavutil libvlc_pulse; do
+for binary in "$DEST/libvlccore.so.9" "$P/codec/libavcodec_plugin.so" "$P/demux/libavformat_plugin.so" "$P/audio_output/libpulse_plugin.so"; do
+    [ -f "$binary" ] || continue
+    out="$(LD_LIBRARY_PATH="$DEST:$FFLIB" ldd "$binary" 2>/dev/null)"
+    for dep in libavcodec libavformat libavutil libvlc_pulse libidn; do
         line="$(grep "^[[:space:]]*$dep\." <<<"$out" || true)"
         [ -z "$line" ] && continue
-        case "$line" in *"$DEST"/*|*"$FFLIB"/*) ;; *) echo "error: $(basename "$plug") resolves $dep outside the bundle: $line" >&2; bad=1 ;; esac
+        case "$line" in *"$DEST"/*|*"$FFLIB"/*) ;; *) echo "error: $(basename "$binary") resolves $dep outside the bundle: $line" >&2; bad=1 ;; esac
     done
 done
 [ "$bad" = 0 ] || exit 1

@@ -34,8 +34,5 @@
   <recommends>
     <control>touch</control>
   </recommends>
-  <requires>
-    <internet>always</internet>
-  </requires>
   <content_rating type="oars-1.1"/>
 </component>

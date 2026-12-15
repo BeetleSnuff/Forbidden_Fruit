@@ -35,3 +35,9 @@ test('Flatpak permits the MPRIS bus name and publishes its own desktop entry to 
     assert.match(main, /desktopEntry:\s*process\.env\.FLATPAK_ID\s*\|\|\s*'kapple-music'/);
     assert.match(desktop, /^Exec=kapple-music %u$/m);
 });
+
+test('Flatpak exports only the built-in Kapple Music schemes', () => {
+    const desktop = read('../../flatpak/io.github.Kapy2003.KappleMusic.desktop');
+    const mimeTypes = desktop.match(/^MimeType=(.+)$/m)?.[1].split(';').filter(Boolean);
+    assert.deepEqual(mimeTypes, ['x-scheme-handler/kapple-music', 'x-scheme-handler/kapple']);
+});

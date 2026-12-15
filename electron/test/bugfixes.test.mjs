@@ -22,12 +22,13 @@ describe('Bugfix regressions', () => {
     it('engine-playback fixes Hi-Res Lossless label, update prompt/cleanup, and errors', () => {
         const src = fs.readFileSync(path.join(root, 'src', 'engine-playback.js'), 'utf8');
         assert.match(src, /hiRes\s*\?\s*'Hi-Res Lossless'\s*:\s*'Lossless'/);
-        assert.match(src, /_showUpdateToast\(`Update v\$\{ver\} available`, 'Update'/);
+        assert.match(src, /_showUpdateToast\(`Update v\$\{ver\} available`, action/);
+        assert.match(src, /info\.isFlatpak \? 'View Release' : 'Update'/);
         assert.match(src, /'Not now'/);
         assert.match(src, /updaterDownload/);
         assert.match(src, /dlg\._unsubUpdateStatus/);
         assert.match(src, /st\?\.status === 'error'/);
-        assert.match(src, /\(st\?\.isDev && st\?\.hasUpdate\)/);
+        assert.match(src, /\(\(st\?\.isDev \|\| st\?\.isFlatpak\) && st\?\.hasUpdate\)/);
     });
 
     it('main.mjs checks updates once without auto-download, preserves lossless libs on update, and quits cleanly', () => {
@@ -35,10 +36,8 @@ describe('Bugfix regressions', () => {
         assert.match(main, /let _updateCheckPromise = null;/);
         assert.match(main, /const p = Promise\.resolve\(\)\.then\(async \(\) => \{/);
         assert.match(main, /startBackgroundUpdate\(win,\s*false,\s*\{\s*download:\s*false\s*\}\)/);
-        assert.match(main, /Standalone Flatpak bundles cannot update automatically/);
-        assert.match(main, /if \(info\.isFlatpak\)/);
+        assert.match(main, /if \(!download \|\| info\.isFlatpak\)/);
         assert.match(main, /\$\{process\.env\.FLATPAK_ID \|\| 'kapple-music'\}\.desktop/);
-        assert.match(main, /process\.env\.XDG_MUSIC_DIR \|\| path\.join\(os\.homedir\(\), 'Music'\)/);
         assert.match(main, /ipcMain\.handle\('updater:download'/);
         assert.match(main, /existsSync\(updatePath\)/);
         assert.match(main, /spawn\('bash',\s*\['-c',\s*script,\s*'_',\s*String\(process\.pid\),\s*updatePath,\s*process\.execPath\]/);
