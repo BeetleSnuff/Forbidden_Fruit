@@ -129,7 +129,7 @@ flatpak run io.github.Kapy2003.KappleMusic
 
 Settings, caches, playlists and FairPlay data use the Flatpak app's data directory under `~/.var/app/io.github.Kapy2003.KappleMusic/`. For downloads, choose an existing folder under Music, Downloads or Pictures in Settings. To upgrade a standalone bundle, download the newer bundle and repeat the install command with `--or-update`.
 
-The local build requires an x86_64 host, Git LFS, Node.js 22, the Go version in `engine/go.mod`, a C/C++ toolchain, and development packages for VLC, libcurl and OpenSSL. Install Flatpak and Flatpak Builder as well. The builder fetches the SDK and Electron base from Flathub. The release workflow shows the build dependencies and VLC codec setup for Ubuntu 22.04. [Release workflow](.github/workflows/release.yml)
+The local build requires an x86_64 host, Git LFS, Node.js 22, Python 3, the Go version in `engine/go.mod`, a C/C++ toolchain, and development packages for VLC, libcurl and OpenSSL. Install Flatpak and Flatpak Builder as well. The builder fetches the SDK and Electron base from Flathub. The release workflow shows the build dependencies and VLC codec setup for Ubuntu 22.04. [Release workflow](.github/workflows/release.yml)
 
 ```bash
 git lfs pull
