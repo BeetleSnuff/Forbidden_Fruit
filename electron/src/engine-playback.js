@@ -95,16 +95,6 @@ function _accountSheet() {
     });
 }
 
-// One-time move of persisted page settings from the app's earlier name (aml-x / aml_x -> adam-x / adam_x).
-try {
-    for (const k of Object.keys(localStorage)) {
-        if (!/^aml[-_]/.test(k)) continue;
-        const n = 'adam' + k.slice(3);
-        if (localStorage.getItem(n) === null) localStorage.setItem(n, localStorage.getItem(k));
-        localStorage.removeItem(k);
-    }
-} catch (_) {}
-
 if (window.__kappleEngineInjected) throw new Error('[Kapple Music] double-injection guard');
 window.__kappleEngineInjected = true;
 
@@ -399,7 +389,7 @@ let _vlcUserMuted  = false; // module-level mute; survives transitions without l
 // never stored, so a mute never carries into the next track.
 let _vlcVolPersist = (() => {
     try {
-        const v = parseInt(localStorage.getItem(_VLC_VOL_KEY) || localStorage.getItem('adam.vlcVolume'), 10);
+        const v = parseInt(localStorage.getItem(_VLC_VOL_KEY), 10);
         return v > 0 && v <= 200 ? v : 100;
     } catch (_) { return 100; }
 })();
@@ -846,10 +836,15 @@ function blockAppleCDN() {
         enumerable: desc.enumerable,
     });
 
-    // Diagnostics only: if anything detaches our MediaSource while an AAC stream is live, say who.
+    // Prevent MusicKit error recovery from detaching our live MSE MediaSource.
     const realRemoveAttr = Element.prototype.removeAttribute;
     Element.prototype.removeAttribute = function(name) {
-        if (name === 'src' && this instanceof HTMLMediaElement) _warnIfOurSourceCleared(this, 'removeAttribute(src)');
+        if (name === 'src' && this instanceof HTMLMediaElement) {
+            _warnIfOurSourceCleared(this, 'removeAttribute(src)');
+            if (!_allowCDNTransition && _ourBlobUrl && _activeMs && _activeMs.readyState !== 'closed' && this.src === _ourBlobUrl) {
+                return;
+            }
+        }
         return realRemoveAttr.call(this, name);
     };
 
@@ -938,8 +933,8 @@ function installPlayProxy(mkAudio) {
 }
 
 function installMKSeekInterceptor(mk) {
-    if (mk.__adamSeekIntercepted) return;
-    mk.__adamSeekIntercepted = true;
+    if (mk.__kappleSeekIntercepted) return;
+    mk.__kappleSeekIntercepted = true;
 
     const _origSeek = mk.seekToTime.bind(mk);
 
@@ -1150,7 +1145,7 @@ function setPlayState(next, ctx) {
 // Use at every await point instead of inlining the comparison so the intent
 // is searchable and the check is impossible to misspell.
 function genStale(myGen) { return myGen !== _generation; }
-let _mvMaxHeight    = parseInt(localStorage.getItem('adam-mv-quality') || '2160', 10); // 480/720/1080/2160
+let _mvMaxHeight    = parseInt(localStorage.getItem('kapple-mv-quality') || '2160', 10); // 480/720/1080/2160
 let _mvVideoHeights = []; // available variant heights from HLS master, set per-session
 
 // ── Quality badge ─────────────────────────────────────────────────────────────
@@ -1957,7 +1952,7 @@ async function startMVPipeline() {
     // ── Fullscreen redirect ──────────────────────────────────────────────────────
     // Redirect ALL requestFullscreen() calls (from our UI or from Apple Music's own
     // keyboard handlers) to document.documentElement so the entire overlay (video +
-    // controls) enters fullscreen as one unit.  Without this, Adam's native keyboard
+    // controls) enters fullscreen as one unit.  Without this, Apple Music's native keyboard
     // shortcut may fullscreen only nativeVidEl, showing video without our UI, while
     // our button fullscreens only the document, occasionally without the video.
     const _origReqFS = Element.prototype.requestFullscreen;
@@ -2449,7 +2444,7 @@ async function startMVPipeline() {
         opt.addEventListener('click', (e) => {
             e.stopPropagation();
             _mvMaxHeight = height;
-            localStorage.setItem('adam-mv-quality', String(height));
+            localStorage.setItem('kapple-mv-quality', String(height));
             console.log(`[Kapple Music MV quality] set to ${_qualityLabel()} (${height}p)`);
             _qualitySpanEl.textContent = _qualityLabel();
             _qualityMenu.querySelectorAll('button').forEach((b, i) => {
@@ -2826,9 +2821,9 @@ async function startMVPipeline() {
         if (_userScrubbing) return;
         // During a WC seek hold, mkAudio is paused — its currentTime is frozen at
         // the seek target. Actively freeze the scrubber here instead of returning
-        // early: Adam's own RAF-based scrubber loop runs between our poll ticks and
+        // early: Apple Music's own RAF-based scrubber loop runs between our poll ticks and
         // would animate the scrubber forward as if playing. Setting the same frozen
-        // value on every poll tick is idempotent and overrides Adam's updates.
+        // value on every poll tick is idempotent and overrides Apple Music's updates.
         const t   = myVid.currentTime;
         const max = parseFloat(rangeInput.max) || parseFloat(rangeInput.getAttribute('max')) || 1;
         rangeInput.value = String(t);
@@ -4451,6 +4446,7 @@ function _resetPlaybackState() {
     setPlayState(PLAY_STATE.IDLE, 'reset');
     if (_pipeCtrl)  { _pipeCtrl.abort();  _pipeCtrl  = null; }
     if (_abortCtrl) { _abortCtrl.abort(); _abortCtrl = null; }
+    _directPlayAdamId = null; _directPlayGen = 0;
     _ourBlobUrl = null;
     // Preserve last completed MSE so the user can seek within the ended track
     // until the new track's element src change clears it.
@@ -4558,6 +4554,9 @@ async function _mseRecoverPipe(err, sb, mkAudio, ms, myStreamBase, pipeCtrl, dur
         const resp = await fetch(resumeUrl, { signal: pipeCtrl.signal });
         if (!resp.ok || pipeCtrl.signal.aborted) { resp?.body?.cancel(); return; }
         await pipeToSourceBuffer(sb, mkAudio, resp, pipeCtrl.signal, ms, durationSec, t0);
+        if (!pipeCtrl.signal.aborted && _activeMs === ms && ms.readyState !== 'closed') {
+            setPlayState(PLAY_STATE.COMPLETE, 'mse:recovered');
+        }
     } catch (e2) {
         if (!pipeCtrl.signal.aborted) {
             console.error('[Kapple Music MSE] recovery failed:', e2.message);
@@ -4637,6 +4636,11 @@ async function _setupMSEPath(mkAudio, sess, mk, ctrl, t0) {
         _discardNextAacStream(); // pre-opened for a different session — drop it
     }
     pipeToSourceBuffer(sb, mkAudio, pipeInput, pipeCtrl.signal, ms, _durationSec, t0)
+        .then(() => {
+            if (!pipeCtrl.signal.aborted && _activeMs === ms && ms.readyState !== 'closed') {
+                setPlayState(PLAY_STATE.COMPLETE, 'mse:pumped');
+            }
+        })
         .catch(err => _mseRecoverPipe(err, sb, mkAudio, ms, myStreamBase, pipeCtrl, _durationSec, t0));
 
     // Crossfade: track the user's volume and fade the incoming track's head in.
@@ -5020,7 +5024,7 @@ async function _triggerDirectPlay(adamId, mk) {
         }
 
         _sessionId      = sess.sessionId;
-        _directPlayAdamId = null; // session live — play proxy can now use _sessionId branch
+        if (!_directPlayGen) _directPlayAdamId = null; // keep pending NPIDF confirm alive until consumed
         _durationSec    = (sess.durationMs ?? 0) / 1000;
         _currentAssetId = adamId;
         _videoCodec     = null;
@@ -5041,8 +5045,6 @@ async function _triggerDirectPlay(adamId, mk) {
         setPlayState(PLAY_STATE.STREAMING, `direct:${adamId}`);
         await _setupMSEPath(mkAudio, sess, mk, _abortCtrl, t0);
         if (!genStale(myGen)) {
-            setPlayState(PLAY_STATE.COMPLETE, `direct:${adamId}`);
-            _directPlayAdamId = null; // already null; defensive clear
             if (!_nextAacTried && !_nextAacSession) {
                 _nextAacTried = true;
                 _prewarmNextAac().catch(() => {});
@@ -5064,10 +5066,10 @@ async function _triggerDirectPlay(adamId, mk) {
 // Returns true if a direct-play session is already active for this track (NPIDF arrived late).
 function _htcConfirmDirectPlay(htcAdamId) {
     if (!_directPlayAdamId || _directPlayAdamId !== htcAdamId || _directPlayGen !== _generation) return false;
-    // Do NOT clear _directPlayAdamId here — the play proxy needs it set when MK calls
-    // mkAudio.play() after setQueue resolves, in case _sessionId isn't assigned yet.
-    // _triggerDirectPlay clears it after _sessionId is stored.
+    // Clear _directPlayAdamId only once _sessionId is set; if POST is still in
+    // flight, the play proxy needs _directPlayAdamId until _sessionId lands.
     _directPlayGen    = 0;
+    if (_sessionId) _directPlayAdamId = null;
     _currentAssetId   = htcAdamId;
     if (_savedAacApiRestore)      { _savedAacApiRestore(); _savedAacApiRestore = null; }
     if (_savedGateTracingCleanup) { _savedGateTracingCleanup(); _savedGateTracingCleanup = null; }
@@ -5441,7 +5443,7 @@ function _resumeSeekWhenReady(mk, saved) {
 
 async function _resumePlay(mk, saved) {
     try {
-        // Rebuild Adam's internal queue model first so next/prev work immediately
+        // Rebuild MusicKit's internal queue model first so next/prev work immediately
         // and the NPIDF sync recognizes the restored container.
         const containers = Array.isArray(saved.containers) ? saved.containers : [];
         const flatIds = containers.flatMap(c => (c.items || []).slice());
@@ -5514,7 +5516,7 @@ function _isPausedNow() {
 }
 
 // ── Deep link navigation ──────────────────────────────────────────────────────
-// Handles adam:// and https://music.apple.com/ URLs forwarded by main.mjs.
+// Handles kapple-music:// and https://music.apple.com/ URLs forwarded by main.mjs.
 // MusicKit descriptor reference:
 //   songs:       mk.setQueue({ song:        id })
 //   albums:      mk.setQueue({ album:       id })
@@ -6518,13 +6520,14 @@ async function setup() {
     //      so a setAttribute intercept alone is insufficient.
     //   2. React defers rendering, so the dialog can open AFTER _kappleTransitioning is
     //      already cleared by NPIDF — use a 1s timestamp window instead.
-    let _adamLastGotoMs = 0; // updated each time _kappleGoto starts
+    let _kappleLastGotoMs = 0; // updated each time _kappleGoto starts
     // Suppress errors while: (a) within 1s of a goto call, OR (b) while a session is
     // actively opening/streaming — VLC can take 2-5s to start, well past the 1s window.
     const _inGotoWindow = () =>
-        performance.now() - _adamLastGotoMs < 1000 ||
+        performance.now() - _kappleLastGotoMs < 1000 ||
         _playState === PLAY_STATE.OPENING ||
-        _playState === PLAY_STATE.STREAMING;
+        _playState === PLAY_STATE.STREAMING ||
+        (!_allowCDNTransition && ((_ourBlobUrl && _activeMs && _activeMs.readyState !== 'closed') || _vlcLive));
     const _isSpuriousDialog = (el) =>
         el?.tagName === 'DIALOG' &&
         el?.dataset?.testid === 'dialog' &&
@@ -6565,9 +6568,9 @@ async function setup() {
 
     // Feature-detect native ALAC MSE support (Chromium 116+ / Electron 38+).
     // Wait for the engine's SSE snapshot instead of polling GET /api/v1/status.
-    // _adamEngine is injected by engine-sse-bundle.js which loads before us.
+    // _kappleEngine is injected by engine-sse-bundle.js which loads before us.
     try {
-        const msg = await window._adamEngine?.waitFor('engine.snapshot', T().sseWait);
+        const msg = await window._kappleEngine?.waitFor('engine.snapshot', T().sseWait);
         const snap = msg?.payload?.snapshot;
         const gen  = msg?.meta?.generation ?? '?';
         const why  = msg?.meta?.reason     ?? '?';
@@ -6600,7 +6603,7 @@ async function setup() {
 
     // React to DRM state changes pushed over SSE (session lost, re-auth, lossless ready).
     // SSE events arrive as {meta:{id,generation,...}, payload:<DRMSnapshot>} — unwrap payload.
-    window._adamEngine?.on('drm', (msg) => {
+    window._kappleEngine?.on('drm', (msg) => {
         // Skip events that predate our last engine.snapshot — they are stale ring-buffer
         // replays whose state is already captured in the snapshot. Applying them would
         // overwrite newer snapshot data (e.g. lossless=true → false).
@@ -6661,7 +6664,7 @@ async function setup() {
         } catch (_) {}
     };
     _pushLibraryTokens();
-    window._adamEngine?.on('sse.open', _pushLibraryTokens);
+    window._kappleEngine?.on('sse.open', _pushLibraryTokens);
     mk.addEventListener('authorizationStatusDidChange', _pushLibraryTokens);
 
     // _mkFetchAll paginates a MusicKit library endpoint until exhausted.
@@ -6871,7 +6874,7 @@ async function setup() {
         if (_kappleAdvancing) { console.log('[Kapple Music] _kappleGoto busy, ignoring ci=', ci, 'ii=', ii); return; }
         _kappleAdvancing = true;
         _kappleTransitioning = true;
-        _adamLastGotoMs = performance.now(); // open 1s suppression window for error dialog
+        _kappleLastGotoMs = performance.now(); // open 1s suppression window for error dialog
         _kappleNavInternal = true;
         _kapplePendingCI = ci;
         _kapplePendingII = ii;
@@ -7970,7 +7973,7 @@ async function setup() {
             } catch (_) {}
             if (_DEBUG) console.log('[Kapple Music click] external play while VLC active — opening CDN gate'
                 + ' playbackState=' + mk.playbackState
-                + ' adamGotoTarget=' + _kappleGotoTarget
+                + ' kappleGotoTarget=' + _kappleGotoTarget
                 + ' nowPlaying=' + (mk.nowPlayingItem?.attributes?.name || 'null')
                 + ' catalogId=' + (_pendingExternalClickCatalogId || 'not-found')
                 + (_pendingPlaylistId ? ' playlist=' + _pendingPlaylistId + ' (pre-fetching)' : ''));
@@ -8240,7 +8243,7 @@ async function setup() {
     _resumeSetup(mk);      // async; fire-and-forget: install save hooks + offer resume chip
     _discordSetup(mk);     // async; fire-and-forget: install Discord Rich Presence hooks
     _scrobbleSetup();      // async; fire-and-forget: load Last.fm + ListenBrainz status
-    _deepLinkSetup(mk);    // install adam:open / music.apple.com URL handler
+    _deepLinkSetup(mk);    // install kapple-music:// / music.apple.com URL handler
     _authStateSetup(mk);   // tell the main process when the user signs in or out (theme depends on it)
     _scSetup();            // async; fire-and-forget: load Sound Check enabled state
     _xfSetup();            // async; fire-and-forget: load crossfade duration
@@ -8272,7 +8275,7 @@ async function setup() {
     });
 
     mk.addEventListener('nowPlayingItemDidChange', async () => {
-        console.log('[NPIDF] fired item=' + (mk.nowPlayingItem?.attributes?.name || 'null') + ' allowCDN=' + _allowCDNTransition + ' adamGotoTarget=' + _kappleGotoTarget);
+        console.log('[NPIDF] fired item=' + (mk.nowPlayingItem?.attributes?.name || 'null') + ' allowCDN=' + _allowCDNTransition + ' kappleGotoTarget=' + _kappleGotoTarget);
         // During a controlled _kappleGoto transition, filter out spurious NPIDFs.
         // setQueue fires a null NPIDF (item === null) that must be fully suppressed —
         // if we let it through, _clearAdvancing() releases the lock early and
@@ -8434,10 +8437,10 @@ async function setup() {
         handleTrackChange(mk);
         _updateTransportButtons();
         // Signal queue context to the prefetch scheduler.
-        window._adamSmartCache?.onTrackChange(mk);
+        window._kappleSmartCache?.onTrackChange(mk);
         if (item) {
             const id = item.id ?? item.playParams?.id ?? item.attributes?.playParams?.id;
-            window._adamSmartCache?.recordPlay(id);
+            window._kappleSmartCache?.recordPlay(id);
             sendMprisMetadata(item);
         } else {
             sendMprisStatus('Stopped');
@@ -8507,7 +8510,7 @@ async function setup() {
     });
 
     // Initialise smart cache: navigation observer + startup warm.
-    const cache = window._adamSmartCache;
+    const cache = window._kappleSmartCache;
     if (cache) {
         cache.observeNavigation(() => mk);
         cache.warmOnStartup(mk);
@@ -8584,8 +8587,8 @@ setup().catch(e => console.error('[Kapple Music Engine] setup:', e));
     // on text change — Svelte renders suggestions a microtask after input fires,
     // so a tight poll (30 ms × 20 attempts = 600 ms window) catches it early.
     function wireSearchInput(input) {
-        if (!input || input._adamPortalWired) return;
-        input._adamPortalWired = true;
+        if (!input || input._kapplePortalWired) return;
+        input._kapplePortalWired = true;
 
         function startPoll() {
             if (tryScan()) return;
@@ -8668,7 +8671,7 @@ setup().catch(e => console.error('[Kapple Music Engine] setup:', e));
         if (!statsEl || !headings.contains(statsEl)) {
             statsEl?.remove();
             statsEl = document.createElement('p');
-            statsEl.id = 'adam-tracklist-stats';
+            statsEl.id = 'kapple-tracklist-stats';
             headings.appendChild(statsEl);
             lastText = null;
         }
@@ -8714,7 +8717,7 @@ setup().catch(e => console.error('[Kapple Music Engine] setup:', e));
 //
 // Theme vars are set on <body>, which beats main.mjs's values on <html> for all
 // descendants; removing them restores the user's accent theme untouched.
-// Toggle: Adam Settings → Theme → "Album art theming" (pref artTheme, default on).
+// Toggle: Kapple Settings → Theme → "Album art theming" (pref artTheme, default on).
 (function initArtTheme() {
     const BODY_VARS = ['--kapple-nav-bg', '--kapple-nav-border', '--kapple-accent', '--kapple-accent-active', '--keyColor',
         '--kapple-art-page-bg', '--kapple-art-glow-a', '--kapple-art-glow-b', '--kapple-art-raised', '--kapple-art-on-accent',
@@ -8968,7 +8971,7 @@ setup().catch(e => console.error('[Kapple Music Engine] setup:', e));
         if (roles) apply(roles, src); else clear();
     }
 
-    window.addEventListener('adam:art-theme', (e) => {
+    window.addEventListener('kapple:art-theme', (e) => {
         enabled = !!e.detail;
         lastSrc = null;
         sync();
@@ -9042,14 +9045,14 @@ window.kappleClearSession = function () {
     _hoverSessions.clear(); _hoverInflight.clear();
     unbridgeDuration();
     try { _mkInstance?.pause?.(); } catch (_) {}
-    console.log('[Kapple Music] adamClearSession: all playback stopped and session released');
+    console.log('[Kapple Music] kappleClearSession: all playback stopped and session released');
 };
 
 // Open a fresh engine session for adamId and return the session object.
 // Does not start playback — call handleTrackChange or pipe manually.
 window.kappleStartSession = async function (adamId, sf) {
     const mk = _mkInstance;
-    if (!mk) { console.warn('[Kapple Music] adamStartSession: no MK instance'); return null; }
+    if (!mk) { console.warn('[Kapple Music] kappleStartSession: no MK instance'); return null; }
     const storefront = sf ?? mk.storefrontId ?? 'us';
     const losslessWanted = _engineCaps.lossless && _streamingQuality !== 'high-quality';
     console.log(`[Kapple Music] adamStartSession adamId=${adamId} sf=${storefront} lossless=${losslessWanted}`);
@@ -9063,9 +9066,9 @@ window.kappleStartSession = async function (adamId, sf) {
             mediaUserToken: getMUT(),
         }),
     });
-    if (!r.ok) { console.error(`[Kapple Music] adamStartSession: engine ${r.status}`); return null; }
+    if (!r.ok) { console.error(`[Kapple Music] kappleStartSession: engine ${r.status}`); return null; }
     const sess = await r.json();
-    console.log(`[Kapple Music] adamStartSession: session=${sess.sessionId} codec=${sess.codec} dur=${(sess.durationMs/1000).toFixed(1)}s`);
+    console.log(`[Kapple Music] kappleStartSession: session=${sess.sessionId} codec=${sess.codec} dur=${(sess.durationMs/1000).toFixed(1)}s`);
     return sess;
 };
 
@@ -9364,10 +9367,10 @@ window.kappleGetQueueInfo = function () {
             @keyframes _kapple-bd-out  { from{opacity:1} to{opacity:0} }
             @keyframes _kapple-spin    { to{transform:rotate(360deg)} }
             ._kapple-spinner { display:inline-block;width:10px;height:10px;border:1.5px solid rgba(255,255,255,0.18);border-top-color:rgba(255,255,255,0.6);border-radius:50%;animation:_kapple-spin .7s linear infinite;flex-shrink:0; }
-            #kapple-settings-dialog.adam-opening { animation:_kapple-pop-in  .32s cubic-bezier(.34,1.4,.64,1) forwards; }
-            #kapple-settings-dialog.adam-closing { animation:_kapple-pop-out .2s  cubic-bezier(.32,0,.67,0) forwards; }
-            #kapple-settings-dialog.adam-opening::backdrop { animation:_kapple-bd-in  .28s ease forwards; }
-            #kapple-settings-dialog.adam-closing::backdrop { animation:_kapple-bd-out .18s ease-in forwards; }
+            #kapple-settings-dialog.kapple-opening { animation:_kapple-pop-in  .32s cubic-bezier(.34,1.4,.64,1) forwards; }
+            #kapple-settings-dialog.kapple-closing { animation:_kapple-pop-out .2s  cubic-bezier(.32,0,.67,0) forwards; }
+            #kapple-settings-dialog.kapple-opening::backdrop { animation:_kapple-bd-in  .28s ease forwards; }
+            #kapple-settings-dialog.kapple-closing::backdrop { animation:_kapple-bd-out .18s ease-in forwards; }
         `;
         document.head.appendChild(st);
         document.body.appendChild(dlg);
@@ -9384,8 +9387,8 @@ window.kappleGetQueueInfo = function () {
         _hotkeyCapture = null; // cancel any pending key-reassignment capture
         const dlg = document.getElementById('kapple-settings-dialog');
         if (!dlg?.open) return;
-        dlg.classList.replace('adam-opening', 'adam-closing') || dlg.classList.add('adam-closing');
-        dlg.addEventListener('animationend', () => { dlg.classList.remove('adam-closing'); dlg.close(); }, { once: true });
+        dlg.classList.replace('kapple-opening', 'kapple-closing') || dlg.classList.add('kapple-closing');
+        dlg.addEventListener('animationend', () => { dlg.classList.remove('kapple-closing'); dlg.close(); }, { once: true });
     }
 
     // ── Shared helpers lifted to IIFE level (used by section builders) ───────
@@ -10007,10 +10010,10 @@ window.kappleGetQueueInfo = function () {
         showNavOpacity();
         // The Theme section announces a mode change; the resolved mode (which also depends on the desktop) comes from main.
         const onThemeMode = (e) => {
-            if (!navOpSl.isConnected) { window.removeEventListener('adam:theme-mode', onThemeMode); return; }
+            if (!navOpSl.isConnected) { window.removeEventListener('kapple:theme-mode', onThemeMode); return; }
             navMode = e.detail; showNavOpacity();
         };
-        window.addEventListener('adam:theme-mode', onThemeMode);
+        window.addEventListener('kapple:theme-mode', onThemeMode);
         window.kappleBridge.getThemeInfo().then(info => { if (info?.themeMode) { navMode = info.themeMode; showNavOpacity(); } }).catch(() => {});
         dBody.appendChild(navOpRow);
         const zoomVal = document.createElement('span');
@@ -10125,7 +10128,7 @@ window.kappleGetQueueInfo = function () {
                 // rules (ghost blur layers) fire immediately, then update the backend.
                 document.body.setAttribute('data-kapple-mode', value);
                 window.kappleBridge.setThemeMode(value);
-                window.dispatchEvent(new CustomEvent('adam:theme-mode', { detail: value }));
+                window.dispatchEvent(new CustomEvent('kapple:theme-mode', { detail: value }));
                 renderThemeContent(value);
             };
             modeSeg.appendChild(btn);
@@ -10133,7 +10136,7 @@ window.kappleGetQueueInfo = function () {
         modeRow.appendChild(modeSeg);
         const artToggle = _kappleIOSToggle(prefs.artTheme !== false, v => {
             window.kappleBridge.setTweak('artTheme', v);
-            window.dispatchEvent(new CustomEvent('adam:art-theme', { detail: v }));
+            window.dispatchEvent(new CustomEvent('kapple:art-theme', { detail: v }));
         });
         thBody.appendChild(makeRow('Album art theming', artToggle, 'Colour album and playlist pages with a palette from their artwork', false));
         thBody.appendChild(modeRow);
@@ -10354,7 +10357,7 @@ window.kappleGetQueueInfo = function () {
                 fetch(`${ENGINE}/api/v1/cache/playback?what=persistent`, { method: 'DELETE' }).then(() => openSettings()).catch(() => {});
             };
             const clearAudioSegBtn = makeBtn('Clear Audio Cache');
-            clearAudioSegBtn.title = 'Clears cached AAC audio HLS segments (~/.cache/adam/engine/segments/)';
+            clearAudioSegBtn.title = 'Clears cached AAC audio HLS segments (~/.cache/kapple-music/engine/segments/)';
             clearAudioSegBtn.onclick = () => {
                 fetch(`${ENGINE}/api/v1/cache/playback?what=segments`, { method: 'DELETE' }).then(() => openSettings()).catch(() => {});
             };
@@ -10782,8 +10785,8 @@ window.kappleGetQueueInfo = function () {
         return { wrap };
     }
 
-    // Settings → Links: which URL schemes Adam claims as the system handler (the list and the
-    // choices live in the main process; adam:// is always on).
+    // Settings → Links: which URL schemes Kapple Music claims as the system handler (the list and the
+    // choices live in the main process; kapple-music:// is always on).
     function _buildLinksSection() {
         const { wrap, body } = makeSection('Links');
         const intro = document.createElement('div');
@@ -11214,10 +11217,10 @@ window.kappleGetQueueInfo = function () {
 
         // Show the dialog immediately — sections populate as data arrives.
         if (!dlg.open) {
-            dlg.classList.remove('adam-closing');
-            dlg.classList.add('adam-opening');
+            dlg.classList.remove('kapple-closing');
+            dlg.classList.add('kapple-opening');
             dlg.showModal();
-            dlg.addEventListener('animationend', () => dlg.classList.remove('adam-opening'), { once: true });
+            dlg.addEventListener('animationend', () => dlg.classList.remove('kapple-opening'), { once: true });
         }
 
         // Consume the pre-loaded cache (resolves instantly if already warm)
@@ -11294,7 +11297,7 @@ window.kappleGetQueueInfo = function () {
         );
     }
 
-    // Buttons live in nav.navigation directly (same as vision-glass #adam-nav-buttons)
+    // Buttons live in nav.navigation directly (same as vision-glass #kapple-nav-buttons)
     // so they're never clipped by account-menu's own overflow/stacking context.
     const _szN = 28;
     let _cogResizeObs = null;
@@ -11401,7 +11404,7 @@ window.kappleGetQueueInfo = function () {
 })();
 
 // ── Downloads: context menu injection + panel + export API ────────────────────
-(function initAMLDownloads() {
+(function initKappleDownloads() {
     // ── SVG icon injection — direct DOM + per-container observer ─────────────
     // Never mutate button title/text (breaks Glimmer's VDOM reconciliation).
     // Instead: inject our <svg> as a sibling inside the icon container, hide
@@ -11475,8 +11478,8 @@ ${EMBED_LI} .contextual-menu-item__option-text::before { content:'Download'; fon
     // re-injects the moment Glimmer replaces the container's children.
     // We NEVER mutate Apple's existing elements — CSS handles hiding the native SVG.
     function _armContainer(container, svgHtml) {
-        if (container._adamArmed) return;
-        container._adamArmed = true;
+        if (container._kappleArmed) return;
+        container._kappleArmed = true;
 
         const inject = () => {
             if (container.querySelector('[data-kapple]')) return;
@@ -11734,7 +11737,7 @@ ${EMBED_LI} .contextual-menu-item__option-text::before { content:'Download'; fon
 
     // Hide playlist submenu by default; show it only while hovering "Add to Playlist".
     function setupSubmenuHover(menuRoot) {
-        if (!menuRoot || menuRoot._adamSubmenuWired) return;
+        if (!menuRoot || menuRoot._kappleSubmenuWired) return;
         const li = menuRoot.querySelector("li.contextual-menu-item:has(button[title='Add to Playlist'])");
         if (!li) return;
         const subs = () => Array.from(menuRoot.querySelectorAll(
@@ -11751,7 +11754,7 @@ ${EMBED_LI} .contextual-menu-item__option-text::before { content:'Download'; fon
             s.style.removeProperty('visibility');
         });
         hide();
-        menuRoot._adamSubmenuWired = true;
+        menuRoot._kappleSubmenuWired = true;
         li.addEventListener('mouseenter', show);
         li.addEventListener('mouseleave', e => {
             // Stay visible if moving into the submenu itself
@@ -12321,16 +12324,3 @@ ${EMBED_LI} .contextual-menu-item__option-text::before { content:'Download'; fon
         else if (_panelOpen()) startPolling();
     });
 })();
-
-
-// Backwards compatibility aliases
-window.__adamEngineInjected = window.__kappleEngineInjected;
-window.__adamOpenEngineSettings = window.__kappleOpenEngineSettings;
-window.__adamToggleDownloads = window.__kappleToggleDownloads;
-window.__adamVsegDirect = window.__kappleVsegDirect;
-window.__adamCDNBlocked = window.__kappleCDNBlocked;
-window._adamHistClear = window._kappleHistClear;
-window._adamHistPlay = window._kappleHistPlay;
-window.adamStartSession = window.kappleStartSession;
-window.adamClearSession = window.kappleClearSession;
-window.adamGetQueueInfo = window.kappleGetQueueInfo;

@@ -46,6 +46,19 @@ type encryptedTrack struct {
 
 func buildEncryptedTrack(t *testing.T, nFrags int) encryptedTrack {
 	t.Helper()
+	fragKeys := make([][]byte, nFrags)
+	for f := range nFrags {
+		if f == 0 {
+			fragKeys[f] = prefetchAK
+		} else {
+			fragKeys[f] = contentAK
+		}
+	}
+	return buildEncryptedTrackWithKeys(t, fragKeys)
+}
+
+func buildEncryptedTrackWithKeys(t *testing.T, fragKeys [][]byte) encryptedTrack {
+	t.Helper()
 	rng := rand.New(rand.NewSource(1))
 	init := mp4.CreateEmptyInit()
 	init.AddEmptyTrack(44100, "audio", "en")
@@ -61,7 +74,7 @@ func buildEncryptedTrack(t *testing.T, nFrags int) encryptedTrack {
 		t.Fatal(err)
 	}
 	tr := encryptedTrack{}
-	for f := 0; f < nFrags; f++ {
+	for f, key := range fragKeys {
 		frag, err := mp4.CreateFragment(uint32(f+1), 1)
 		if err != nil {
 			t.Fatal(err)
@@ -77,10 +90,6 @@ func buildEncryptedTrack(t *testing.T, nFrags int) encryptedTrack {
 				DecodeTime: 0,
 				Data:       data,
 			})
-		}
-		key := contentAK
-		if f == 0 {
-			key = prefetchAK
 		}
 		if _, err := mp4.EncryptFragment(frag, key, testIV, ipd); err != nil {
 			t.Fatal(err)
@@ -300,12 +309,19 @@ func TestCBCSSeekStartsMidTrackWithTheContentKey(t *testing.T) {
 	}
 }
 
-// Upstream only uses the key tags on segments 0 and 1; a later tag must not be
-// sent to FairPlay (here it is unknown to the server and would kill the stream).
-func TestCBCSIgnoresKeyTagsAfterSegmentOne(t *testing.T) {
-	tr := buildEncryptedTrack(t, 4)
-	fp := newFakeFairPlay(t, map[string][]byte{cbcsPrefetchKey: prefetchAK, testContentKey: contentAK})
-	keys := []string{cbcsPrefetchKey, testContentKey, "", "skd://itunes.apple.com/p1/c99"}
+// Playlists that rotate FairPlay keys on segment 2+ (e.g. past ~30s) must switch
+// to the new key rather than decrypting remaining fragments with a stale key, while
+// skipping redundant handshakes for consecutive repeated key URIs.
+func TestCBCSRotatesKeysAfterSegmentOne(t *testing.T) {
+	rotatedKey := "skd://itunes.apple.com/p1469029813/c7"
+	rotatedAK := bytes.Repeat([]byte{0x33}, 16)
+	tr := buildEncryptedTrackWithKeys(t, [][]byte{prefetchAK, contentAK, contentAK, rotatedAK})
+	fp := newFakeFairPlay(t, map[string][]byte{
+		cbcsPrefetchKey: prefetchAK,
+		testContentKey:  contentAK,
+		rotatedKey:      rotatedAK,
+	})
+	keys := []string{cbcsPrefetchKey, testContentKey, testContentKey, rotatedKey}
 
 	var out bytes.Buffer
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -314,8 +330,19 @@ func TestCBCSIgnoresKeyTagsAfterSegmentOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkFragments(t, decodeOutput(t, out.Bytes()), tr.plain, 0)
-	if got := fp.opened(); len(got) != 2 {
-		t.Fatalf("keys opened = %q, want only the prefetch and content keys", got)
+	want := []string{
+		"0 " + cbcsPrefetchKey,
+		testAdamID + " " + testContentKey,
+		testAdamID + " " + rotatedKey,
+	}
+	got := fp.opened()
+	if len(got) != len(want) {
+		t.Fatalf("keys opened = %q, want %q", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("key %d = %q, want %q", i, got[i], want[i])
+		}
 	}
 }
 

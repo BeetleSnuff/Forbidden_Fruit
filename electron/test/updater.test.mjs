@@ -116,9 +116,11 @@ test('applyAppImageUpdate streams and atomically replaces target AppImage', asyn
         assert.equal(res.path, fakeAppImage);
         assert.equal(readFileSync(fakeAppImage, 'utf8'), newBinaryContent);
 
-        // Check executable permission
-        const mode = statSync(fakeAppImage).mode;
-        assert.ok((mode & 0o111) !== 0, 'AppImage must be executable');
+        if (process.platform !== 'win32') {
+            // Check executable permission (POSIX mode bits are not tracked on Windows NTFS).
+            const mode = statSync(fakeAppImage).mode;
+            assert.ok((mode & 0o111) !== 0, 'AppImage must be executable');
+        }
     } finally {
         if (existsSync(tmpDir)) rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -216,8 +218,10 @@ test('downloadAsset reports progress and marks file executable', async () => {
         assert.equal(res.ok, true);
         assert.equal(readFileSync(targetPath, 'utf8'), payload);
         assert.ok(progressCalls > 0);
-        const mode = statSync(targetPath).mode;
-        assert.ok((mode & 0o111) !== 0, 'file must be executable');
+        if (process.platform !== 'win32') {
+            const mode = statSync(targetPath).mode;
+            assert.ok((mode & 0o111) !== 0, 'file must be executable');
+        }
     } finally {
         if (existsSync(tmpDir)) rmSync(tmpDir, { recursive: true, force: true });
     }

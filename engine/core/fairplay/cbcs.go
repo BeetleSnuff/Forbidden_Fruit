@@ -193,7 +193,7 @@ func (dc *drmConn) close() {
 
 // CBCSDialer is the minimal interface CBCSSource requires to open a
 // FairPlay decryption connection. In production DRMManager implements this,
-// delegating to AdamplayBackend.DialCBCS which returns an in-process net.Pipe().
+// delegating to KappleplayBackend.DialCBCS which returns an in-process net.Pipe().
 //
 // Defined here (not in engine/drm) so that engine/fairplay does not import
 // engine/drm, preserving the one-way dependency: drm → fairplay is forbidden.
@@ -223,13 +223,13 @@ func CBCSSource(adamID string, dialer CBCSDialer, fileURL string, keyURIs []stri
 	}
 }
 
-// upstreamKeyURIs keeps only the key tags on segments 0 (prefetch) and 1
-// (track content key), exactly like zhaarey/apple-music-downloader; later
-// EXT-X-KEY tags are ignored there and every remaining fragment decrypts with
-// the segment-1 key. Returns a copy so the shared playlist is never mutated.
+// upstreamKeyURIs returns a copy of keyURIs preserving every declared
+// EXT-X-KEY URI (including rotations on segment 2+ at ~30s+) so later
+// encrypted fragments do not fall back to a stale key. Consecutive duplicate
+// URIs are skipped when sending keys to FairPlay.
 func upstreamKeyURIs(keyURIs []string) []string {
 	out := make([]string, len(keyURIs))
-	copy(out, keyURIs[:min(2, len(keyURIs))])
+	copy(out, keyURIs)
 	return out
 }
 
@@ -554,8 +554,14 @@ func (s *cbcsSkipSource) sendSeekFragKey(i int, rw *bufio.ReadWriter) error {
 	if i <= s.startFrag || i >= len(s.keyURIs) || s.keyURIs[i] == "" {
 		return nil
 	}
-	if err := alacstream.SwitchKeys(rw); err != nil {
-		return fmt.Errorf("cbcs seek: switch keys at %d: %w", i, err)
+	prevKey := effectiveKeyURI(s.keyURIs, i-1)
+	if s.keyURIs[i] == prevKey {
+		return nil
+	}
+	if prevKey != "" {
+		if err := alacstream.SwitchKeys(rw); err != nil {
+			return fmt.Errorf("cbcs seek: switch keys at %d: %w", i, err)
+		}
 	}
 	if err := alacstream.SendString(rw, keyAdamID(s.adamID, s.keyURIs[i])); err != nil {
 		return fmt.Errorf("cbcs seek: send adamID %d: %w", i, err)
@@ -829,6 +835,7 @@ func (s *cbcsSkipSource) streamAttemptSkip(ctx context.Context, w io.Writer) err
 }
 
 func (s *cbcsSource) streamAttempt(ctx context.Context, w io.Writer) error {
+	s.lastArmedKey = ""
 	dlCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 
