@@ -98,6 +98,7 @@ jobs:
           kill "$ENGINE_PID" 2>/dev/null || true
           wait "$ENGINE_PID" 2>/dev/null || true
           trap - EXIT
+          mkdir -p dist
           flatpak build-bundle flatpak-repo dist/io.github.Kapy2003.KappleMusic.flatpak io.github.Kapy2003.KappleMusic
       - name: Publish release and upload packages
         env:

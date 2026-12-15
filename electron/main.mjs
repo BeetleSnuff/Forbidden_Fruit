@@ -146,7 +146,7 @@ if (IS_LINUX) {
     // matches the desktop name we set.
     app.commandLine.appendSwitch('disable-features',
         'ExplicitSync,MediaSessionService,AudioServiceOutOfProcess,CalculateNativeWinOcclusion');
-    app.setDesktopName('kapple-music.desktop');
+    app.setDesktopName(`${process.env.FLATPAK_ID || 'kapple-music'}.desktop`);
 }
 app.commandLine.appendSwitch('enable-gpu-rasterization');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -1800,7 +1800,7 @@ ipcMain.handle('dialog:choose-download-dir', async () => {
     return { canceled, filePaths };
 });
 ipcMain.handle('downloads:list', async () => {
-    let dir = path.join(os.homedir(), 'Music', 'Kapple-Music-Downloads');
+    let dir = path.join(process.env.XDG_MUSIC_DIR || path.join(os.homedir(), 'Music'), 'Kapple-Music-Downloads');
     try {
         if (existsSync(EXPORT_PICKED_FILE)) {
             const picked = readFileSync(EXPORT_PICKED_FILE, 'utf8').split('\n').filter(Boolean);

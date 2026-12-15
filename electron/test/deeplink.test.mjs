@@ -232,7 +232,7 @@ test('linuxDesktopId returns standard desktop file name', () => {
     assert.equal(linuxDesktopId({ FLATPAK_ID: 'io.github.Kapy2003.KappleMusic' }), 'io.github.Kapy2003.KappleMusic.desktop');
 });
 
-test('Flatpak link registration uses its installed desktop file ID', () => {
+test('Flatpak disables scheme toggles because its private mimeapps cannot change host defaults', () => {
     const home = mkdtempSync(path.join(tmpdir(), 'kapple-flatpak-mime-'));
     const st = prefsStore({ linkSchemes: [], linkSchemesApplied: [] });
     const manager = createLinkSchemeManager({
@@ -241,9 +241,9 @@ test('Flatpak link registration uses its installed desktop file ID', () => {
     });
 
     try {
-        manager.set('music', true);
-        const content = readFileSync(path.join(home, '.config', 'mimeapps.list'), 'utf8');
-        assert.equal(defaultHandler(content, 'music'), 'io.github.Kapy2003.KappleMusic.desktop');
+        assert.deepEqual(manager.list(), []);
+        assert.throws(() => manager.set('music', true), /unknown scheme/);
+        assert.equal(existsSync(path.join(home, '.config', 'mimeapps.list')), false);
     } finally {
         rmSync(home, { recursive: true, force: true });
     }

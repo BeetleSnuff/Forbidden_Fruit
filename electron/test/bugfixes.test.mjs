@@ -37,6 +37,8 @@ describe('Bugfix regressions', () => {
         assert.match(main, /startBackgroundUpdate\(win,\s*false,\s*\{\s*download:\s*false\s*\}\)/);
         assert.match(main, /Standalone Flatpak bundles cannot update automatically/);
         assert.match(main, /if \(info\.isFlatpak\)/);
+        assert.match(main, /\$\{process\.env\.FLATPAK_ID \|\| 'kapple-music'\}\.desktop/);
+        assert.match(main, /process\.env\.XDG_MUSIC_DIR \|\| path\.join\(os\.homedir\(\), 'Music'\)/);
         assert.match(main, /ipcMain\.handle\('updater:download'/);
         assert.match(main, /existsSync\(updatePath\)/);
         assert.match(main, /spawn\('bash',\s*\['-c',\s*script,\s*'_',\s*String\(process\.pid\),\s*updatePath,\s*process\.execPath\]/);
