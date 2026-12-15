@@ -5,4 +5,4 @@ if [ -z "${XDG_MUSIC_DIR:-}" ]; then
     export XDG_MUSIC_DIR="$resolved_music_dir"
   fi
 fi
-exec zypak-wrapper.sh /app/lib/kapple-music/kapple-music --ozone-platform-hint=auto "$@"
+exec zypak-wrapper /app/lib/kapple-music/kapple-music --ozone-platform-hint=auto "$@"
