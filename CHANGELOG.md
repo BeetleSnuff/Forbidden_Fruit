@@ -5,15 +5,37 @@ Changelog, and releases are numbered MAJOR.MINOR.PATCH.
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-14
+
+### Fixed
+- **CBCS Key Rotation**: preserved all declared `EXT-X-KEY` URIs (including segment 2+ rotations) in `upstreamKeyURIs` instead of slicing to the first two entries, reset `lastArmedKey` per stream attempt, bumped `alacCacheVersion` to `cbcs-fairplay-rotation-v10`, and updated CBCS key/pipeline tests.
+
+## [1.3.0] - 2026-12-12
+
 ### Changed
 - **License & Attribution**: preserved `Copyright (c) 2026 SilentOne` alongside `Copyright (c) 2026 Kapy2003` in `LICENSE`, and credited [Adam-desktop](https://github.com/silentone12725/Adam-desktop) (MIT License) for inspiration and shared MIT components in `README.md`, `CHANGELOG.md`, and `electron/package.json`.
+- **Branding & Engine Internals**: renamed remaining legacy `adam*` VLC callbacks and internal identifiers across the Electron client, Go engine, and DRM layer to Kapple Music naming (`kappleVlcOpen`/`Read`/`Seek`/`Close`, etc.).
+
+### Fixed
+- **ALAC Decryption Safety**: handled sub-16-byte tail chunks in `cbcsFullSubsampleDecrypt`, restored `mdat` bytes on failed `DecryptFragment` calls, and added bounds/error-handling tests in `engine/utils/alacstream/decrypt_bounds_test.go`.
+- **AAC Detach Guard**: added regression coverage in `electron/test/engine/aac-detach-guard.test.mjs`.
+- **CBCS Key Filtering**: restricted `upstreamKeyURIs` to segments 0 and 1 (superseded in `1.3.1`).
+
+## [1.2.1] - 2026-11-30
+
+### Fixed
+- **Background Updater Consent**: check updates once on launch and present a minimalist `Update` / `Not now` prompt instead of silently auto-downloading without consent.
+- **Lossless DRM State Across Updates**: protected `drm/rootfs` (FairPlay libraries) in `config-cleanup.mjs` so startup/24h cleanup no longer deletes lossless libraries, refreshed FairPlay stubs/checksums during `.run` upgrades, unified dev/packaged `drmFilesDirPath()`, and retried auto-authentication if FairPlay libraries finish installing asynchronously after engine start.
+
+## [1.2.0] - 2026-11-30
+
+### Changed
 - **Dependencies**: updated Go modules (`mp4ff`, `m3u8`, `etree`, `resty`, `sqlite`, `golang.org/x/sys`) and npm packages (`electron` to `43.8.13` plus transitive lockfile updates).
 
 ### Fixed
 - **AAC & CBCS Streaming**: prevented duplicate/missing `tfdt` injection and summed/shifted all `trun` boxes across multi-`trun` AAC fragments, eliminated concurrent `SegmentCache.Put` temp file races, and supported CMAF constant-IV full-sample CBCS fragments without a `senc` box (ISO/IEC 23000-19 §8.2.2.1).
 - **HLS Master Playlists**: preserved standalone `#EXT-X-MEDIA` renditions not explicitly bound to an `#EXT-X-STREAM-INF` variant under `m3u8` `v0.12.1`.
-- **Background Updater & UI**: check updates once on launch and present a minimalist `Update` / `Not now` prompt instead of silently auto-downloading without consent, deduplicated concurrent update checks, emitted `updater:status` errors on failure, verified update artifact presence and used graceful `app.quit()` cleanup before relaunching, passed installed-mode updater paths via positional shell args, added `onUpdateStatus` unsubscribe cleanup in Settings, fixed the `'Hi-Res Lossless'` quality popup label, and encoded `#` and `?` in `offline.html` file URLs.
-- **Lossless DRM State Across Updates**: protected `drm/rootfs` (FairPlay libraries) in `config-cleanup.mjs` so startup/24h cleanup no longer deletes lossless libraries, refreshed FairPlay stubs/checksums during `.run` upgrades, unified dev/packaged `drmFilesDirPath()`, and retried auto-authentication if FairPlay libraries finish installing asynchronously after engine start.
+- **Background Updater & UI**: deduplicated concurrent update checks, emitted `updater:status` errors on failure, verified update artifact presence and used graceful `app.quit()` cleanup before relaunching, passed installed-mode updater paths via positional shell args, added `onUpdateStatus` unsubscribe cleanup in Settings, fixed the `'Hi-Res Lossless'` quality popup label, and encoded `#` and `?` in `offline.html` file URLs.
 
 ## [1.1.9] - 2026-11-21
 

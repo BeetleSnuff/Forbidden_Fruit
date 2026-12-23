@@ -87,23 +87,26 @@ jobs:
             const fs = require("fs");
             const tag = process.env.TAG || "";
             const ver = tag.replace(/^v/, "");
-            if (fs.existsSync("CHANGELOG.md")) {
-              const content = fs.readFileSync("CHANGELOG.md", "utf8");
-              const start = content.indexOf("## [" + ver + "]");
-              if (start !== -1) {
-                const after = content.indexOf("\n", start) + 1;
-                const next = content.indexOf("\n## [", after);
-                const body = next !== -1 ? content.slice(after, next) : content.slice(after);
-                fs.writeFileSync(process.env.NOTES_FILE, body.trim() + "\n");
-              }
+            if (!fs.existsSync("CHANGELOG.md")) {
+              console.error("Missing CHANGELOG.md");
+              process.exit(1);
             }
+            const content = fs.readFileSync("CHANGELOG.md", "utf8");
+            const start = content.indexOf("## [" + ver + "]");
+            if (start === -1) {
+              console.error("CHANGELOG.md is missing section ## [" + ver + "]");
+              process.exit(1);
+            }
+            const nl = content.indexOf("\n", start);
+            const next = nl === -1 ? -1 : content.indexOf("\n## [", nl + 1);
+            const body = (nl === -1 ? "" : content.slice(nl + 1, next !== -1 ? next : content.length)).trim();
+            if (!body) {
+              console.error("CHANGELOG.md section ## [" + ver + "] is empty");
+              process.exit(1);
+            }
+            fs.writeFileSync(process.env.NOTES_FILE, body + "\n");
           '
-          NOTES_ARG="--generate-notes"
-          if [ -s "$NOTES_FILE" ]; then
-            NOTES_ARG="--notes-file $NOTES_FILE"
-          elif [ -f "releases/${TAG}.md" ]; then
-            NOTES_ARG="--notes-file releases/${TAG}.md"
-          fi
+          NOTES_ARG="--notes-file $NOTES_FILE"
 
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" dist/kapple-music.run electron/dist/Kapple-Music-*-x86_64.AppImage --title "$TAG" $NOTES_ARG
