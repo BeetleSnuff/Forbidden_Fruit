@@ -92,7 +92,7 @@ fi
 # Libraries the plugins link that other distros (and the Flatpak runtime) do not provide. The
 # FFmpeg libraries are not among them: they ship in third_party/ffmpeg (a minimal build whose
 # sonames match these plugins) and reach VLC through LD_LIBRARY_PATH.
-for lib in libvlc_pulse.so.0 libsoxr.so.0 libdvbpsi.so.10 libaribb24.so.0 liba52.so.0; do
+for lib in libvlc_pulse.so.0 libsoxr.so.0 libdvbpsi.so.10 libaribb24.so.0 liba52.so.0 libidn.so.12; do
     real=""
     for d in "$LIBDIR" "$LIBDIR/vlc"; do   # libvlc_pulse lives in the vlc subdirectory
         [ -e "$d/$lib" ] && { real="$(readlink -f "$d/$lib")"; break; }
@@ -110,10 +110,10 @@ done
 FFLIB="$REPO/third_party/ffmpeg/lib"
 [ -d "$FFLIB" ] || { echo "error: $FFLIB is missing (git lfs pull?)" >&2; exit 1; }
 bad=0
-for plug in "$P/codec/libavcodec_plugin.so" "$P/demux/libavformat_plugin.so" "$P/audio_output/libpulse_plugin.so"; do
+for plug in "$DEST/libvlccore.so.9" "$P/codec/libavcodec_plugin.so" "$P/demux/libavformat_plugin.so" "$P/audio_output/libpulse_plugin.so"; do
     [ -f "$plug" ] || continue
     out="$(LD_LIBRARY_PATH="$DEST:$FFLIB" ldd "$plug" 2>/dev/null)"
-    for dep in libavcodec libavformat libavutil libvlc_pulse; do
+    for dep in libavcodec libavformat libavutil libvlc_pulse libidn; do
         line="$(grep "^[[:space:]]*$dep\." <<<"$out" || true)"
         [ -z "$line" ] && continue
         case "$line" in *"$DEST"/*|*"$FFLIB"/*) ;; *) echo "error: $(basename "$plug") resolves $dep outside the bundle: $line" >&2; bad=1 ;; esac
