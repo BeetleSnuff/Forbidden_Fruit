@@ -5,6 +5,11 @@ Changelog, and releases are numbered MAJOR.MINOR.PATCH.
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-23
+
+### Fixed
+- **Arch Linux / Missing `libidn.so.12`**: bundled `libidn.so.12` (required by Ubuntu 22.04's `libvlccore.so.9`) in `scripts/bundle-vlc.sh` and checked `libvlccore.so.9` with `ldd` so the engine starts on distros that do not install GNU libidn v1 by default (fixes #29).
+
 ## [1.3.1] - 2026-12-14
 
 ### Fixed
