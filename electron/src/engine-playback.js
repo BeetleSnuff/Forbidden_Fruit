@@ -11177,6 +11177,9 @@ window.kappleGetQueueInfo = function () {
 
         row.append(btn, msg);
         body.appendChild(row);
+        const logsBtn = makeBtn('Open Logs Folder');
+        logsBtn.onclick = () => { window.kappleBridge?.openLogsFolder?.().catch(() => {}); };
+        body.appendChild(makeRow('Debug Logs', logsBtn, '~/Kapple-Music-Logs/latest.log', false));
         return wrap;
     }
 

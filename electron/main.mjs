@@ -263,11 +263,12 @@ const _ffDir = app.isPackaged ? path.join(process.resourcesPath, 'ffmpeg')
 
 const ENGINE_DATA_DIR = path.join(CONFIG_DIR, 'engine-data');
 const EXPORT_PICKED_FILE = path.join(CONFIG_DIR, 'export-folders.txt');
+const LOGS_DIR = path.join(os.homedir(), 'Kapple-Music-Logs');
 const ENGINE_PORT = 20025;
 
-// Debug output (verbose renderer logging and a log file) is on whenever the app was started
-// from a terminal, where someone can read it, or with KAPPLE_DEBUG=1. A launcher-started app has
-// no terminal and stays quiet. There is no setting for it.
+// Always write latest.log (and rotate the prior run to previous.log) in ~/Kapple-Music-Logs
+// so users can grab it without digging inside ~/.config. Verbose terminal output stays gated on
+// terminal launch or KAPPLE_DEBUG=1.
 const DEBUG_OUTPUT = process.env.KAPPLE_DEBUG === '1' || (process.env.KAPPLE_DEBUG || process.env.KAPPLE_DEBUG) === '1' || [0, 1, 2].some((fd) => { try { return isatty(fd); } catch { return false; } });
 
 // ── User DRM dir setup ────────────────────────────────────────────────────────
@@ -785,17 +786,7 @@ async function refreshBlurBg() {
     if (url) _injectBlurLayer(win, url);
 }
 
-// Debug logs kept in CONFIG_DIR/logs; older ones are pruned.
-const DEBUG_LOGS_KEPT = 10;
-
-function pruneDebugLogs(logsDir) {
-    try {
-        const old = readdirSync(logsDir).filter(f => /^debug-.*\.log$/.test(f)).sort().reverse().slice(DEBUG_LOGS_KEPT);
-        for (const f of old) { try { unlinkSync(path.join(logsDir, f)); } catch { } }
-    } catch { }
-}
-
-// The page logs a lot (playback positions, MusicKit state). All of it goes to the debug log file;
+// The page logs a lot (playback positions, MusicKit state). All of it goes to the log file;
 // the terminal only shows its warnings and errors unless KAPPLE_DEBUG=1.
 const PAGE_LEVELS = ['verbose', 'info', 'warning', 'error'];
 function pageLogLevel(event) {
@@ -804,12 +795,12 @@ function pageLogLevel(event) {
 }
 
 function setupDebugLogging(win) {
-    if (!DEBUG_OUTPUT && !(process.env.KAPPLE_DEVTOOLS || process.env.KAPPLE_DEVTOOLS)) return;
-    const logsDir = path.join(CONFIG_DIR, 'logs');
-    mkdirSync(logsDir, { recursive: true });
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const logStream = createWriteStream(path.join(logsDir, `debug-${stamp}.log`));
-    pruneDebugLogs(logsDir);
+    mkdirSync(LOGS_DIR, { recursive: true });
+    const latestPath = path.join(LOGS_DIR, 'latest.log');
+    // Preserve the prior session so a crash-then-relaunch doesn't overwrite it.
+    try { renameSync(latestPath, path.join(LOGS_DIR, 'previous.log')); } catch { }
+    const logStream = createWriteStream(latestPath);
+    logStream.on('error', () => { });
     const _write = (tag, args) => logStream.write(`[${new Date().toISOString()}] ${tag} ${args.join(' ')}\n`);
     const origLog = console.log, origError = console.error, origWarn = console.warn;
     console.log = (...a) => { origLog(...a); _write('LOG  ', a); };
@@ -960,8 +951,8 @@ function createWindow() {
         clearTimeout(showFallback);
         showWindow();
     });
-    // Debug logging: on when started from a terminal or with KAPPLE_DEBUG=1; DevTools only with
-    // KAPPLE_DEVTOOLS (see DEBUG_OUTPUT).
+    // Always write ~/Kapple-Music-Logs/latest.log; verbose terminal output follows DEBUG_OUTPUT
+    // and DevTools opens only with KAPPLE_DEVTOOLS.
     setupDebugLogging(win);
 
     // Prefer bundles from resourcesPath (outside ASAR) so they can be updated
@@ -1790,6 +1781,10 @@ ipcMain.handle('dialog:choose-download-dir', async () => {
         } catch (e) { console.warn('[Kapple Music] could not record download folder:', e.message); }
     }
     return { canceled, filePaths };
+});
+ipcMain.handle('logs:open-folder', async () => {
+    mkdirSync(LOGS_DIR, { recursive: true });
+    return shell.openPath(LOGS_DIR);
 });
 ipcMain.handle('downloads:list', async () => {
     let dir = path.join(os.homedir(), 'Music', 'Kapple-Music-Downloads');
