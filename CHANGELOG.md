@@ -5,6 +5,9 @@ Changelog, and releases are numbered MAJOR.MINOR.PATCH.
 
 ## [Unreleased]
 
+### Fixed
+- **Missing `enhancedHls` Playback Fallback**: allowed songs without `extendedAssetUrls.enhancedHls` in Apple's catalog response to fall back to the AAC webplayback (`28:ctrp256`) path instead of failing with HTTP 500 `no HLS URL for track ...` (fixes #30).
+
 ## [1.3.2] - 2026-12-23
 
 ### Fixed

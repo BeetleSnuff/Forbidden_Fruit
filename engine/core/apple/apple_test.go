@@ -2,6 +2,9 @@ package apple
 
 import (
 	"testing"
+
+	"engine/core/media"
+	"engine/core/pipeline"
 )
 
 // White-box tests for the unexported helpers.
@@ -17,6 +20,91 @@ import (
 // The testdata/webplayback_response.json fixture documents the exact JSON shape
 // webplaybackURL parses; the parsing logic itself is exercised below through a
 // mirror of the same struct to guard the field tags.
+
+func TestSelectSongCodec(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name       string
+		req        media.OpenRequest
+		traits     []string
+		hasHLS     bool
+		wantCodec  pipeline.Codec
+		wantFilter string
+		wantSR     int
+		wantBD     int
+	}{
+		{
+			name:       "no HLS URL with lossless off falls back to AAC",
+			req:        media.OpenRequest{Lossless: false},
+			traits:     nil,
+			hasHLS:     false,
+			wantCodec:  pipeline.CodecAAC,
+			wantFilter: "mp4a.40.2",
+		},
+		{
+			name:       "no HLS URL with lossless on and lossless trait falls back to AAC",
+			req:        media.OpenRequest{Lossless: true, HiRes: true},
+			traits:     []string{"lossless", "hi-res-lossless"},
+			hasHLS:     false,
+			wantCodec:  pipeline.CodecAAC,
+			wantFilter: "mp4a.40.2",
+		},
+		{
+			name:       "no HLS URL with atmos on and atmos trait falls back to AAC",
+			req:        media.OpenRequest{Atmos: true},
+			traits:     []string{"atmos"},
+			hasHLS:     false,
+			wantCodec:  pipeline.CodecAAC,
+			wantFilter: "mp4a.40.2",
+		},
+		{
+			name:       "HLS with lossless on selects standard ALAC",
+			req:        media.OpenRequest{Lossless: true},
+			traits:     []string{"lossless"},
+			hasHLS:     true,
+			wantCodec:  pipeline.CodecALAC,
+			wantFilter: "alac",
+			wantSR:     44100,
+			wantBD:     16,
+		},
+		{
+			name:       "HLS with hi-res on selects hi-res ALAC",
+			req:        media.OpenRequest{Lossless: true, HiRes: true},
+			traits:     []string{"lossless", "hi-res-lossless", "lossless-audio-192-24"},
+			hasHLS:     true,
+			wantCodec:  pipeline.CodecALAC,
+			wantFilter: "alac",
+			wantSR:     192,
+			wantBD:     24,
+		},
+		{
+			name:       "HLS with atmos on selects Atmos",
+			req:        media.OpenRequest{Atmos: true, Lossless: true},
+			traits:     []string{"atmos", "lossless"},
+			hasHLS:     true,
+			wantCodec:  pipeline.CodecAtmos,
+			wantFilter: "ec-3",
+		},
+		{
+			name:       "HLS with lossless on but no lossless trait selects AAC",
+			req:        media.OpenRequest{Lossless: true},
+			traits:     []string{"lossy-stereo"},
+			hasHLS:     true,
+			wantCodec:  pipeline.CodecAAC,
+			wantFilter: "mp4a.40.2",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			codec, filter, sr, bd := selectSongCodec(tc.req, tc.traits, tc.hasHLS)
+			if codec != tc.wantCodec || filter != tc.wantFilter || sr != tc.wantSR || bd != tc.wantBD {
+				t.Errorf("got (%v, %q, %d, %d), want (%v, %q, %d, %d)",
+					codec, filter, sr, bd, tc.wantCodec, tc.wantFilter, tc.wantSR, tc.wantBD)
+			}
+		})
+	}
+}
 
 func TestTraitSet(t *testing.T) {
 	t.Parallel()
