@@ -7,6 +7,14 @@ Changelog, and releases are numbered MAJOR.MINOR.PATCH.
 
 ### Fixed
 - Prebuffered streaming audio before VLC starts decoding and made it possible to cancel superseded loads while VLC is busy. Delayed seeks stay with the playback session that requested them.
+### Added
+- **Always-On Debug Logs & Folder Button**: always write `~/Kapple-Music-Logs/latest.log` (rotating the prior run to `previous.log`) without requiring a terminal or `KAPPLE_DEBUG=1`, and added an **Open Logs Folder** button in Settings so users can attach logs easily to bug reports.
+
+## [1.3.3] - 2026-12-29
+
+### Fixed
+- **Missing `enhancedHls` Playback Fallback**: allowed songs without `extendedAssetUrls.enhancedHls` in Apple's catalog response to fall back to the AAC webplayback (`28:ctrp256`) path instead of failing with HTTP 500 `no HLS URL for track ...` (fixes #30).
+- **Crossfade on Lossless (VLC) & AAC**: added single-element fade-in/fade-out on the VLC/lossless path using a separate `_xfVlcGain` multiplier (preserving saved/muted volume), extracted shared `_xfTailFade()` so Manual mode honors the slider over `audio-analysis`, and ignored the trailing async `volumechange(0)` after fade-out so `_xfBaseVol` is not zeroed (refs #26).
 
 ## [1.3.2] - 2026-12-23
 

@@ -127,27 +127,7 @@ func (p *appleMusicProvider) openSong(ctx context.Context, req media.OpenRequest
 	}
 	a := song.Data[0].Attributes
 
-	if a.ExtendedAssetUrls.EnhancedHls == "" {
-		return nil, fmt.Errorf("no HLS URL for track %s", req.AssetID)
-	}
-
-	traits := traitSet(a.AudioTraits)
-	var codec pipeline.Codec
-	var hlsFilter string
-	var sr, bd int
-
-	switch {
-	case req.Atmos && traits["atmos"]:
-		codec, hlsFilter = pipeline.CodecAtmos, "ec-3"
-	case req.Lossless && req.HiRes && traits["hi-res-lossless"]:
-		codec, hlsFilter = pipeline.CodecALAC, "alac"
-		sr, bd = extractALACQuality(a.AudioTraits)
-	case req.Lossless && traits["lossless"]:
-		codec, hlsFilter = pipeline.CodecALAC, "alac"
-		sr, bd = 44100, 16
-	default:
-		codec, hlsFilter = pipeline.CodecAAC, "mp4a.40.2"
-	}
+	codec, hlsFilter, sr, bd := selectSongCodec(req, a.AudioTraits, a.ExtendedAssetUrls.EnhancedHls != "")
 
 	var playlistURL string
 	if codec == pipeline.CodecAAC {
@@ -711,6 +691,25 @@ func (p *appleMusicProvider) webplaybackAssetURL(ctx context.Context, adamID, to
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
+
+// selectSongCodec picks the audio codec and HLS variant filter for a song.
+// Atmos and ALAC require the catalog enhancedHls master playlist; when it is
+// absent, fall back to AAC via the webplayback CTR asset so AAC-only tracks
+// still play instead of failing with "no HLS URL".
+func selectSongCodec(req media.OpenRequest, audioTraits []string, hasHLS bool) (codec pipeline.Codec, hlsFilter string, sr, bd int) {
+	traits := traitSet(audioTraits)
+	switch {
+	case hasHLS && req.Atmos && traits["atmos"]:
+		return pipeline.CodecAtmos, "ec-3", 0, 0
+	case hasHLS && req.Lossless && req.HiRes && traits["hi-res-lossless"]:
+		sr, bd = extractALACQuality(audioTraits)
+		return pipeline.CodecALAC, "alac", sr, bd
+	case hasHLS && req.Lossless && traits["lossless"]:
+		return pipeline.CodecALAC, "alac", 44100, 16
+	default:
+		return pipeline.CodecAAC, "mp4a.40.2", 0, 0
+	}
+}
 
 func traitSet(traits []string) map[string]bool {
 	m := make(map[string]bool, len(traits))
