@@ -323,10 +323,11 @@ func (c *Cache) evictOnce() {
 //	defer reader.Close()
 //	io.Copy(dst, reader)
 type StreamingPutWriter struct {
-	file      *os.File
-	finalPath string
-	key       string
-	cache     *Cache
+	file          *os.File
+	finalPath     string
+	key           string
+	cache         *Cache
+	unlinkOnClose string
 
 	mu       sync.Mutex
 	cond     *sync.Cond
@@ -335,6 +336,22 @@ type StreamingPutWriter struct {
 	writeErr error // non-nil when Discard was called
 
 	refs atomic.Int32 // 1 (writer) + N readers; file closes when it hits 0
+}
+
+// BeginTemporaryStream buffers playback without retaining an entry in the disk
+// cache. Call Commit or Discard when writing ends and Close every reader.
+func BeginTemporaryStream() (*StreamingPutWriter, error) {
+	f, err := os.CreateTemp("", "kapple-playback-*.tmp")
+	if err != nil {
+		return nil, err
+	}
+	sw := &StreamingPutWriter{file: f}
+	if err := os.Remove(f.Name()); err != nil { // unlink immediately on systems that allow it
+		sw.unlinkOnClose = f.Name()
+	}
+	sw.cond = sync.NewCond(&sw.mu)
+	sw.refs.Store(1)
+	return sw, nil
 }
 
 // BeginStreamingPut opens a temp file with O_RDWR so concurrent readers can
@@ -389,12 +406,19 @@ func (sw *StreamingPutWriter) Write(p []byte) (int, error) {
 func (sw *StreamingPutWriter) decRef() {
 	if sw.refs.Add(-1) == 0 {
 		sw.file.Close()
+		if sw.unlinkOnClose != "" {
+			_ = os.Remove(sw.unlinkOnClose)
+		}
 	}
 }
 
-// Commit renames the temp file to its final path and signals all readers that
-// writing is done. Call exactly once after all Write calls succeed.
+// Commit marks writing complete and retains the entry if it belongs to a cache.
+// Call exactly once after all Write calls succeed.
 func (sw *StreamingPutWriter) Commit() error {
+	if sw.cache == nil {
+		sw.finish(nil)
+		return nil
+	}
 	// Rename BEFORE releasing the in-flight/streaming markers (see PutWriter.Commit).
 	// Readers keep working across the rename: they hold the open descriptor.
 	err := commitRename(sw.file.Name(), sw.finalPath)
@@ -403,12 +427,7 @@ func (sw *StreamingPutWriter) Commit() error {
 	}
 	sw.cache.inFlight.Delete(sw.key)
 	sw.cache.streaming.Delete(sw.key)
-	sw.mu.Lock()
-	sw.done = true
-	sw.writeErr = err
-	sw.mu.Unlock()
-	sw.cond.Broadcast()
-	sw.decRef()
+	sw.finish(err)
 	if err != nil {
 		return err
 	}
@@ -419,12 +438,18 @@ func (sw *StreamingPutWriter) Commit() error {
 // Discard deletes the temp file and signals readers with an error.
 // Call exactly once when writing fails or is abandoned.
 func (sw *StreamingPutWriter) Discard() {
-	os.Remove(sw.file.Name())
-	sw.cache.inFlight.Delete(sw.key)
-	sw.cache.streaming.Delete(sw.key)
+	if sw.cache != nil {
+		os.Remove(sw.file.Name())
+		sw.cache.inFlight.Delete(sw.key)
+		sw.cache.streaming.Delete(sw.key)
+	}
+	sw.finish(errors.New("streaming cache download failed or was abandoned"))
+}
+
+func (sw *StreamingPutWriter) finish(err error) {
 	sw.mu.Lock()
 	sw.done = true
-	sw.writeErr = errors.New("streaming cache download failed or was abandoned")
+	sw.writeErr = err
 	sw.mu.Unlock()
 	sw.cond.Broadcast()
 	sw.decRef()

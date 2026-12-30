@@ -2,12 +2,71 @@
 // It is used for lossless/ALAC tracks that the browser's MSE cannot handle.
 package vlc
 
-// #cgo LDFLAGS: -lvlc
-// #include <vlc/vlc.h>
-// #include <stdlib.h>
+/*
+#cgo LDFLAGS: -lvlc
+#include <vlc/vlc.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+    atomic_bool failed;
+} native_output_watch;
+
+static void native_output_log(void *data, int level, const libvlc_log_t *context,
+                              const char *format, va_list args)
+{
+    native_output_watch *watch = data;
+    if (level < LIBVLC_ERROR || atomic_load(&watch->failed))
+        return;
+    const char *module = NULL;
+    libvlc_log_get_context(context, &module, NULL, NULL);
+    // ALSA can temporarily fail to report its delay during a seek.
+    bool alsa_error = module && !strcmp(module, "alsa") &&
+                      strncmp(format, "cannot estimate delay", sizeof("cannot estimate delay") - 1);
+    if (alsa_error ||
+        strstr(format, "audio output module") ||
+        !strcmp(format, "module not functional") ||
+        !strcmp(format, "cannot setup a resampler") ||
+        !strcmp(format, "cannot setup filtering pipeline")) {
+        if (atomic_exchange(&watch->failed, true))
+            return;
+    }
+    vfprintf(stderr, format, args);
+    fputc('\n', stderr);
+}
+
+static native_output_watch *watch_native_output(libvlc_instance_t *instance)
+{
+    native_output_watch *watch = malloc(sizeof(*watch));
+    if (watch) {
+        atomic_init(&watch->failed, false);
+        libvlc_log_set(instance, native_output_log, watch);
+    }
+    return watch;
+}
+
+static bool native_output_failed(native_output_watch *watch)
+{
+    return atomic_load(&watch->failed);
+}
+
+static void unwatch_native_output(libvlc_instance_t *instance, native_output_watch *watch)
+{
+    if (watch) {
+        libvlc_log_unset(instance);
+        free(watch);
+    }
+}
+*/
 import "C"
 import (
+	"context"
+	"errors"
 	"fmt"
+	"io"
 	"sync"
 	"time"
 	"unsafe"
@@ -23,28 +82,60 @@ type Player struct {
 	volume  int            // 0-200; default 100
 	loadGen int            // incremented on each Load; goroutines compare to detect staleness
 	cur     *callbackMedia // non-nil while a LoadSource media is attached
+	native  *nativeOutput
+}
+
+type nativeOutput struct {
+	device string
+	format NativeFormat
+	watch  *C.native_output_watch
 }
 
 // New creates a libvlc instance and media player.
 // Returns an error if libvlc cannot be initialised (missing shared library).
 func New() (*Player, error) {
-	return newPlayer("Kapple Music", "io.github.Kapy2003.KappleMusic")
+	inst, mp, _, err := openPlayer("")
+	if err != nil {
+		return nil, err
+	}
+	return &Player{inst: inst, mp: mp, volume: 100}, nil
 }
 
-func newPlayer(applicationName, applicationID string) (*Player, error) {
-	inst := C.libvlc_new(0, nil)
+func openPlayer(pcm string) (*C.libvlc_instance_t, *C.libvlc_media_player_t, *C.native_output_watch, error) {
+	var argv []*C.char
+	if pcm != "" {
+		options := []string{"--ignore-config", "--aout=alsa,none", "--alsa-audio-device=" + pcm,
+			"--audio-resampler=none", "--no-audio-time-stretch", "--audio-replay-gain-mode=none",
+			"--audio-filter=", "--no-volume-save", "--alsa-gain=1"}
+		for _, option := range options {
+			value := C.CString(option)
+			defer C.free(unsafe.Pointer(value))
+			argv = append(argv, value)
+		}
+	}
+	inst := C.libvlc_new(C.int(len(argv)), unsafe.SliceData(argv))
 	if inst == nil {
-		return nil, fmt.Errorf("vlc: libvlc_new failed — is libvlc.so.5 in LD_LIBRARY_PATH?")
+		return nil, nil, nil, fmt.Errorf("vlc: libvlc_new failed — is libvlc.so.5 in LD_LIBRARY_PATH?")
+	}
+	var watch *C.native_output_watch
+	if pcm != "" {
+		// VLC can initialize its output as soon as the media player is created.
+		watch = C.watch_native_output(inst)
+		if watch == nil {
+			C.libvlc_release(inst)
+			return nil, nil, nil, errors.New("vlc: could not monitor the direct ALSA output")
+		}
 	}
 	mp := C.libvlc_media_player_new(inst)
 	if mp == nil {
+		C.unwatch_native_output(inst, watch)
 		C.libvlc_release(inst)
-		return nil, fmt.Errorf("vlc: libvlc_media_player_new failed")
+		return nil, nil, nil, fmt.Errorf("vlc: libvlc_media_player_new failed")
 	}
 	// Stable audio identity lets the desktop mixer retain its per-app settings (from PR #1: https://github.com/Kapy2003/Kapple_Music/pull/1).
-	name := C.CString(applicationName)
+	name := C.CString("Kapple Music")
 	agent := C.CString("KappleMusic/1.4.1")
-	appID := C.CString(applicationID)
+	appID := C.CString("io.github.Kapy2003.KappleMusic")
 	version := C.CString("1.4.1")
 	icon := C.CString("kapple-music")
 	C.libvlc_set_user_agent(inst, name, agent)
@@ -52,7 +143,7 @@ func newPlayer(applicationName, applicationID string) (*Player, error) {
 	for _, value := range []*C.char{name, agent, appID, version, icon} {
 		C.free(unsafe.Pointer(value))
 	}
-	return &Player{inst: inst, mp: mp, volume: 100}, nil
+	return inst, mp, watch, nil
 }
 
 // Load stops any current playback and starts playing url from the beginning.
@@ -60,8 +151,8 @@ func (p *Player) Load(url string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	if p.mp == nil {
-		return fmt.Errorf("vlc: player closed")
+	if err := p.useSystemOutputLocked(); err != nil {
+		return err
 	}
 
 	cURL := C.CString(url)
@@ -86,12 +177,108 @@ func (p *Player) LoadSource(src Source) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	if p.mp == nil {
+	if err := p.useSystemOutputLocked(); err != nil {
 		src.Abort()
 		src.Close()
-		return fmt.Errorf("vlc: player closed")
+		return err
+	}
+	return p.loadSourceLocked(src)
+}
+
+// LoadNativeSource owns src regardless of the result. It reads and then
+// rewinds the stream's initialization before opening the hardware output.
+func (p *Player) LoadNativeSource(ctx context.Context, src Source, device string) (NativeFormat, error) {
+	transferred := false
+	defer func() {
+		if !transferred {
+			src.Abort()
+			src.Close()
+		}
+	}()
+
+	generation, err := p.beginNativeLoad(ctx)
+	if err != nil {
+		return NativeFormat{}, err
+	}
+	readCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	stopAbort := context.AfterFunc(readCtx, src.Abort)
+	format, err := readALACFormat(src)
+	stopAbort()
+	readErr := readCtx.Err()
+	cancel()
+	if readErr != nil {
+		return NativeFormat{}, fmt.Errorf("read ALAC format: %w", readErr)
+	}
+	if err != nil {
+		return NativeFormat{}, err
+	}
+	if _, err := src.Seek(0, io.SeekStart); err != nil {
+		return NativeFormat{}, fmt.Errorf("rewind ALAC stream: %w", err)
+	}
+	pcm, err := nativePCM(device, format)
+	if err != nil {
+		return NativeFormat{}, err
 	}
 
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.mp == nil {
+		return NativeFormat{}, errors.New("vlc: player closed")
+	}
+	if p.loadGen != generation {
+		return NativeFormat{}, errors.New("vlc: native-rate load was superseded")
+	}
+	if err := ctx.Err(); err != nil {
+		return NativeFormat{}, err
+	}
+	inst, mp, watch, err := openPlayer(pcm)
+	if err != nil {
+		return NativeFormat{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		C.libvlc_media_player_release(mp)
+		C.unwatch_native_output(inst, watch)
+		C.libvlc_release(inst)
+		return NativeFormat{}, err
+	}
+	p.releaseLocked()
+	p.inst, p.mp = inst, mp
+	p.native = &nativeOutput{device: device, format: format, watch: watch}
+	transferred = true
+	return format, p.loadSourceLocked(src)
+}
+
+func (p *Player) beginNativeLoad(ctx context.Context) (int, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if p.mp == nil {
+		return 0, errors.New("vlc: player closed")
+	}
+	// Release the old hardware even if the new track's initialization fails.
+	p.stopLocked()
+	return p.loadGen, nil
+}
+
+func (p *Player) useSystemOutputLocked() error {
+	if p.mp == nil {
+		return errors.New("vlc: player closed")
+	}
+	if p.native == nil {
+		return nil
+	}
+	inst, mp, _, err := openPlayer("")
+	if err != nil {
+		return err
+	}
+	p.releaseLocked()
+	p.inst, p.mp = inst, mp
+	return nil
+}
+
+func (p *Player) loadSourceLocked(src Source) error {
 	p.detachLocked()
 	cm := newCallbackMedia(src)
 	media := cm.newMedia(p.inst)
@@ -104,7 +291,11 @@ func (p *Player) LoadSource(src Source) error {
 	C.libvlc_media_player_set_media(p.mp, media)
 	p.cur = cm
 	p.lastURL = ""
-	return p.playLocked()
+	if err := p.playLocked(); err != nil {
+		p.detachLocked()
+		return err
+	}
+	return nil
 }
 
 // detachLocked stops playback and frees the current callback source, if any.
@@ -137,6 +328,9 @@ func (p *Player) playLocked() error {
 func (p *Player) Volume() (int, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.native != nil {
+		return 100, false
+	}
 	if p.mp == nil {
 		return p.volume, false
 	}
@@ -161,16 +355,11 @@ func (p *Player) SetTime(posMs int64) {
 		return
 	}
 	state := C.libvlc_media_player_get_state(p.mp)
-	p.mu.Unlock()
 	if state == C.libvlc_Playing || state == C.libvlc_Paused {
-		p.mu.Lock()
-		if p.mp != nil {
-			C.libvlc_media_player_set_time(p.mp, C.libvlc_time_t(posMs))
-		}
+		C.libvlc_media_player_set_time(p.mp, C.libvlc_time_t(posMs))
 		p.mu.Unlock()
 		return
 	}
-	p.mu.Lock()
 	myGen := p.loadGen
 	p.mu.Unlock()
 	go func() {
@@ -212,6 +401,21 @@ func (p *Player) Time() (posMs, lengthMs int64, state string) {
 	return
 }
 
+// CheckNativeOutput stops failed playback and reports the output error. VLC
+// can accept Load before the audio output has actually opened.
+func (p *Player) CheckNativeOutput() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.native == nil || !C.native_output_failed(p.native.watch) {
+		return ""
+	}
+	if p.cur != nil {
+		p.stopLocked()
+	}
+	return fmt.Sprintf("Direct ALSA output failed on %s at %g kHz. Check that the device is free and supports the track's format.",
+		p.native.device, float64(p.native.format.SampleRate)/1000)
+}
+
 // SourceEnded reports whether the attached source delivered all of its data and ended cleanly, as opposed to failing or
 // being aborted. libvlc reaching its end while this is false means the read failed, not that the track ended.
 func (p *Player) SourceEnded() bool {
@@ -251,6 +455,9 @@ func (p *Player) SetVolume(vol int) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.native != nil {
+		return // only hardware volume can change in native-rate mode
+	}
 	p.volume = vol
 	if p.mp == nil {
 		return
@@ -265,16 +472,24 @@ func (p *Player) Stop() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.mp != nil {
-		p.detachLocked()
-		C.libvlc_media_player_stop(p.mp)
-		p.loadGen++ // cancel delayed seeks even if no new track follows Stop
+		p.stopLocked()
 	}
+}
+
+func (p *Player) stopLocked() {
+	p.detachLocked()
+	C.libvlc_media_player_stop(p.mp)
+	p.loadGen++ // cancel delayed seeks even if no new track follows Stop
 }
 
 // Close releases all libvlc resources.
 func (p *Player) Close() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.releaseLocked()
+}
+
+func (p *Player) releaseLocked() {
 	p.loadGen++ // background pollers see stale and never touch the released player
 	if p.mp != nil {
 		p.detachLocked()
@@ -283,6 +498,10 @@ func (p *Player) Close() {
 		p.mp = nil
 	}
 	if p.inst != nil {
+		if p.native != nil {
+			C.unwatch_native_output(p.inst, p.native.watch)
+			p.native = nil
+		}
 		C.libvlc_release(p.inst)
 		p.inst = nil
 	}

@@ -648,6 +648,8 @@ async function _slInitForTrack(assetId) {
 // Transport intent is serialised so a command for an old track never reaches its replacement (PR #1).
 let _syncVLCControls = () => {};
 let _pendingVLCIntent = null;
+let _nativeOutputDevice = ''; // saved direct ALSA device, empty for normal output
+let _vlcNativeDevice = '';    // output selected when the current track opened
 const _vlcTransport = createTransportController({
     scope: () => _sessionId,
     send: async paused => {
@@ -3878,7 +3880,7 @@ function _vlcUpdatePosition(posMs, state, mkAudio) {
         if (_mkInstance) bridgeDuration(_mkInstance, _durationSec);
     }
     if (_vlcPosMs !== prevPos) mkAudio.dispatchEvent(new Event('timeupdate'));
-    if (!_vlcXfDone && _durationSec > 0 && _vlcPosMs > 0 && !_vlcPaused && !_vlcSeekFrozen) {
+    if (!_vlcNativeDevice && !_vlcXfDone && _durationSec > 0 && _vlcPosMs > 0 && !_vlcPaused && !_vlcSeekFrozen) {
         if (_xfTailFade(mkAudio, _durationSec - _vlcPosMs / 1000, _sessionId) === 'done') _vlcXfDone = true;
     }
     // Update MPRIS position every ~1s (every 4 ticks × 250ms).
@@ -3902,16 +3904,23 @@ function _vlcUpdatePosition(posMs, state, mkAudio) {
             console.warn(`[Kapple Music VLC seek] rewind detected Δ=${delta}ms — SeekReload fallback to ${reloadMs}ms`);
             _vlcSeekFrozen = true;
             _vlcPosMs = reloadMs;
+            const nativeDevice = _vlcNativeDevice;
             fetch(`${ENGINE}/api/v1/vlc/load`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ sessionId: _sessionId, assetId: _currentAssetId, startMs: reloadMs }),
-            }).then(() => {
+                body: JSON.stringify({ sessionId: _sessionId, assetId: _currentAssetId, startMs: reloadMs, nativeDevice }),
+                signal: _abortCtrl?.signal,
+            }).then(async response => {
+                if (nativeDevice && !response.ok) throw new Error((await response.text()).trim());
                 if (seekRevision !== _vlcSeekRevision) return;
                 _vlcSeekFrozen = false;
                 _seekBurstLog = 20;
                 _vlcPrevState = null;
-            }).catch(() => { if (seekRevision === _vlcSeekRevision) _vlcSeekFrozen = false; });
+            }).catch(error => {
+                if (seekRevision !== _vlcSeekRevision) return;
+                _vlcSeekFrozen = false;
+                if (nativeDevice) _reportNativeOutputError(mkAudio, error.message);
+            });
         }
     } else if (_vlcTickCount % 20 === 0) {
         // Log position every ~5 seconds during normal playback.
@@ -3954,23 +3963,33 @@ async function _reopenCurrentTrack(positionSec) {
 function _vlcRetryFrom(posMs, mkAudio, delay) {
     const sessionId = _sessionId;
     const assetId = _currentAssetId;
+    const nativeDevice = _vlcNativeDevice;
+    const trackSignal = _abortCtrl?.signal;
     setTimeout(async () => {
         if (_sessionId !== sessionId || !_vlcMode) return;
+        let resumePolling = true;
         try {
+            const timeout = AbortSignal.timeout(15000);
             const response = await fetch(`${ENGINE}/api/v1/vlc/load`, {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ sessionId, assetId, startMs: posMs }),
-                signal: AbortSignal.timeout(15000),
+                body: JSON.stringify({ sessionId, assetId, startMs: posMs, nativeDevice }),
+                signal: trackSignal ? AbortSignal.any([trackSignal, timeout]) : timeout,
             });
             if (response.status === 404) { _reopenCurrentTrack(posMs / 1000); return; } // session expired: open a new one
-            if (!response.ok) throw new Error(`VLC reload: HTTP ${response.status}`);
+            if (!response.ok) throw new Error(nativeDevice ? (await response.text()).trim() : `VLC reload: HTTP ${response.status}`);
             if (_sessionId !== sessionId) return;
             _vlcPosMs = posMs;
             _vlcLoading = true;
         } catch (error) {
-            if (_sessionId === sessionId) console.warn('[Kapple Music VLC] recovery failed:', error.message);
+            if (_sessionId === sessionId && !trackSignal?.aborted) {
+                console.warn('[Kapple Music VLC] recovery failed:', error.message);
+                if (nativeDevice) {
+                    resumePolling = false;
+                    _reportNativeOutputError(mkAudio, error.message);
+                }
+            }
         } finally {
-            if (_sessionId === sessionId && _vlcMode) startVLCPoll(mkAudio);
+            if (resumePolling && _sessionId === sessionId && _vlcMode && !trackSignal?.aborted) startVLCPoll(mkAudio);
         }
     }, delay);
 }
@@ -4041,6 +4060,16 @@ function _vlcHandleStateChange(state, prev, posMs, mkAudio) {
     }
 }
 
+function _reportNativeOutputError(mkAudio, message) {
+    stopVLCPoll();
+    _vlcLoading = false;
+    _vlcPaused = true;
+    _syncVLCControls();
+    _sendMprisStatusRef?.('Paused');
+    mkAudio.dispatchEvent(new Event('pause'));
+    _kappleToast(message || 'Direct ALSA output could not start.');
+}
+
 async function _vlcPollTick(mkAudio, mySession, generation = _vlcPollGeneration) {
     if (_vlcFetching || generation !== _vlcPollGeneration) return;
     _vlcFetching = true;
@@ -4050,8 +4079,12 @@ async function _vlcPollTick(mkAudio, mySession, generation = _vlcPollGeneration)
         if (!r.ok) throw new Error(`VLC status: HTTP ${r.status}`);
         if (_sessionId !== mySession || generation !== _vlcPollGeneration) return;
         _vlcErrCount = 0;
-        const { posMs, lengthMs, state, volume, muted, eof } = await r.json();
+        const { posMs, lengthMs, state, volume, muted, eof, nativeOutputError } = await r.json();
         if (_sessionId !== mySession || generation !== _vlcPollGeneration || transportRevision !== _vlcTransport.revision || _vlcTransport.pending) return; // stale after command/skip
+        if (_vlcNativeDevice && nativeOutputError) {
+            _reportNativeOutputError(mkAudio, nativeOutputError);
+            return;
+        }
         _vlcSyncVolume?.(volume, muted);
         _vlcSourceEof = eof === true;
         _vlcHandleLength(lengthMs);
@@ -4464,6 +4497,7 @@ function _resetPlaybackState() {
     _streamComplete = false; _chunkCache = null; _msePaused = false;
     if (_seekFetchCtrl) { _seekFetchCtrl.abort(); _seekFetchCtrl = null; }
     // VLC state reset
+    _vlcNativeDevice = '';
     _vlcMode = false; window._kappleVlcMode = false; _syncVLCControls(); _vlcPosMs = 0; _vlcPaused = false; _stopLyricsFreeze(); _vlcSeekFrozen = false; _vlcRetryCount = 0; _vlcSeekOffsetMs = 0; _vlcPrevState = null; _vlcLoading = false; _seekBurstLog = 0; _vlcPostSeek = false; _vlcWasPlaying = false; _vlcSeekTargetMs = 0;
     _vlcSyncVolume = null;
     _scVlcReapply = null; // VLC volume closure is per-track; drop the stale reference
@@ -4737,6 +4771,8 @@ async function _setupMSEPath(mkAudio, sess, mk, ctrl, t0) {
 }
 
 async function _setupVLCPath(mkAudio, sess, adamId, ctrl, t0) {
+    const nativeDevice = sess.codec === 'alac' ? _nativeOutputDevice : '';
+    _vlcNativeDevice = nativeDevice;
     _vlcTransport.reset(false);
     _vlcMode = true;
     window._kappleVlcMode = true; // expose for CDP diagnostics
@@ -4776,10 +4812,14 @@ async function _setupVLCPath(mkAudio, sess, adamId, ctrl, t0) {
     let _vlcVolSetting = false;
     // Sound Check scales the posted volume by _scFactor (1.0 = off/no attenuation).
     let _vlcVolPostedAt = 0;
-    const _postVlcVol = (vol) => (_vlcVolPostedAt = performance.now(), fetch(`${ENGINE}/api/v1/vlc/volume`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ volume: Math.round(vol * _scFactor * _xfVlcGain) }),
-    }).catch(() => {}));
+    const _postVlcVol = (vol) => {
+        if (nativeDevice) return;
+        _vlcVolPostedAt = performance.now();
+        return fetch(`${ENGINE}/api/v1/vlc/volume`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ volume: Math.round(vol * _scFactor * _xfVlcGain) }),
+        }).catch(() => {});
+    };
     // Expose a scaled-volume repost so Sound Check can reapply when the factor
     // changes mid-track. Cleared on the next reset via _resetPlaybackState.
     _scVlcReapply = () => _postVlcVol(_vlcMuted ? 0 : _vlcVolume);
@@ -4793,7 +4833,7 @@ async function _setupVLCPath(mkAudio, sess, adamId, ctrl, t0) {
         finally { _vlcVolSetting = false; }
     };
     _vlcSyncVolume = (volume, muted) => {
-        if (_xfRamping || _xfVlcGain < 1) return; // don't persist crossfade gain as mixer volume
+        if (nativeDevice || _xfRamping || _xfVlcGain < 1) return;
         if (!Number.isFinite(volume) || (volume <= 0 && !muted)) return;
         // A poll reply can predate our own volume POST; never let it undo the user's change.
         if (performance.now() - _vlcVolPostedAt < 1500) return;
@@ -4807,9 +4847,9 @@ async function _setupVLCPath(mkAudio, sess, adamId, ctrl, t0) {
         _dispatchVolChange();
     };
     Object.defineProperty(mkAudio, 'volume', {
-        get: () => _vlcVolume / 100,
+        get: () => nativeDevice ? 1 : _vlcVolume / 100,
         set: (v) => {
-            if (_vlcVolSetting) return;
+            if (nativeDevice || _vlcVolSetting) return;
             const newVol = Math.max(0, Math.min(200, Math.round(v * 100)));
             if (newVol === _vlcVolume) return;
             _vlcVolume = newVol;
@@ -4824,6 +4864,7 @@ async function _setupVLCPath(mkAudio, sess, adamId, ctrl, t0) {
     Object.defineProperty(mkAudio, 'muted', {
         get: () => _vlcMuted,
         set: (v) => {
+            if (nativeDevice) return;
             const isSpeakerAction = Boolean(
                 window.event?.isTrusted && (
                     window.event?.composedPath?.().some(el =>
@@ -4861,21 +4902,49 @@ async function _setupVLCPath(mkAudio, sess, adamId, ctrl, t0) {
         _startLyricsFreeze(mkAudio);
     };
 
+    ctrl.signal.addEventListener('abort', () => {
+        _xfCancel();
+        _xfVlcGain = 1;
+        unbridgeDuration();
+        stopVLCPoll();
+        _stopLyricsFreeze();
+        _vlcLoading = false;
+        URL.revokeObjectURL(_silentUrl);
+        delete mkAudio.paused;
+        delete mkAudio.currentTime;
+        delete mkAudio.volume;
+        delete mkAudio.muted;
+        delete mkAudio.pause;
+        _vlcPaused = false;
+    }, { once: true });
+
     _vlcLoading = true;
     const vlcResp = await fetch(`${ENGINE}/api/v1/vlc/load`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId: _sessionId, assetId: adamId, startMs: 0 }),
+        body: JSON.stringify({ sessionId: _sessionId, assetId: adamId, startMs: 0, nativeDevice }),
         signal: ctrl.signal,
     });
-    if (!vlcResp.ok) throw new Error(`VLC load: ${await vlcResp.text()}`);
+    if (!vlcResp.ok) {
+        const message = (await vlcResp.text()).trim();
+        if (nativeDevice && !ctrl.signal.aborted) {
+            _kappleToast(message || 'Direct ALSA output could not start.');
+            ctrl.abort();
+        }
+        throw new Error(`VLC load: ${message}`);
+    }
+    if (nativeDevice) {
+        const { sampleRate, bitDepth } = await vlcResp.json();
+        if (ctrl.signal.aborted) return;
+        showQualityBadge(sess.codec, sampleRate, bitDepth, sess.spatialAudio);
+    }
 
     // Every track opens unmuted at the remembered level. The player otherwise
     // keeps whatever the previous track left it at, including a mute or a 0.
     // Mixer changes still reach _vlcVolPersist through _vlcSyncVolume.
     _vlcXfDone = false;
     _xfVlcGain = 1;
-    _xfFadeIn(mkAudio);
+    if (!nativeDevice) _xfFadeIn(mkAudio);
     _postVlcVol(_vlcVolume);
 
     if (ctrl.signal.aborted) return;
@@ -4896,22 +4965,6 @@ async function _setupVLCPath(mkAudio, sess, adamId, ctrl, t0) {
     }
     startVLCPoll(mkAudio);
     console.log(`[Kapple Music Engine] VLC playing +${((performance.now()-t0)/1000).toFixed(2)}s`);
-
-    ctrl.signal.addEventListener('abort', () => {
-        _xfCancel();
-        _xfVlcGain = 1;
-        unbridgeDuration();
-        stopVLCPoll();
-        _stopLyricsFreeze();
-        _vlcLoading = false;
-        URL.revokeObjectURL(_silentUrl);
-        delete mkAudio.paused;
-        delete mkAudio.currentTime;
-        delete mkAudio.volume;
-        delete mkAudio.muted;
-        delete mkAudio.pause;
-        _vlcPaused = false;
-    }, { once: true });
 }
 
 // Fast-path: start engine session + MSE immediately at click time, before NPIDF fires.
@@ -5221,6 +5274,7 @@ async function handleTrackChange(mk) {
         }
 
     } catch (err) {
+        if (genStale(myGen)) return;
         if (!_abortCtrl?.signal.aborted) {
             const mk2 = window.MusicKit?.getInstance?.();
             console.error('[Kapple Music Engine] Playback error:', err,
@@ -6623,6 +6677,9 @@ async function setup() {
     // Push saved cache config to engine now that it's up; also load quality pref.
     window.kappleBridge?.getPrefs().then(p => {
         if (p['streaming-quality']) _streamingQuality = p['streaming-quality'];
+        if (window.kappleBridge?.platform === 'linux' && typeof p['native-output-device'] === 'string') {
+            _nativeOutputDevice = p['native-output-device'];
+        }
         // lossless-enabled=false overrides streaming-quality → force AAC regardless.
         if (p['lossless-enabled'] === false) _streamingQuality = 'high-quality';
         if (p['downloads-quality']) _downloadsQuality  = p['downloads-quality'];
@@ -10312,6 +10369,30 @@ window.kappleGetQueueInfo = function () {
         }
         aqBody.appendChild(makeRow('Dolby Atmos', atmosToggle,
             'Play Dolby Atmos spatial audio when available', false));
+
+        if (window.kappleBridge?.platform === 'linux') {
+            fetch(`${ENGINE}/api/v1/vlc/outputs`).then(async response => {
+                if (!response.ok) return;
+                const { nativeRate, devices } = await response.json();
+                if (!nativeRate) return;
+                const options = [{ value: '', label: 'System default' }];
+                for (const device of devices) {
+                    const duplicate = devices.some(other => other.id !== device.id && other.name === device.name);
+                    options.push({ value: device.id, label: duplicate ? `${device.name} (${device.id})` : device.name });
+                }
+                const saved = _nativeOutputDevice;
+                if (saved && !options.some(option => option.value === saved)) {
+                    options.push({ value: saved, label: `Unavailable (${saved})` });
+                }
+                const { wrap: output } = _kappleMakeQualityDropdown(
+                    'native-output-device', { 'native-output-device': saved }, options,
+                    value => { _nativeOutputDevice = value; });
+                aqBody.appendChild(makeRow('Lossless Output', output,
+                    devices.length ? 'Direct ALSA uses the track’s native rate and your DAC’s volume. Applies on the next lossless track.'
+                        : 'No direct ALSA playback devices found.',
+                    false));
+            }).catch(() => {});
+        }
 
         return { wrap, onLosslessChange: fn => { _onLosslessChange = fn; } };
     }

@@ -3,6 +3,7 @@
 package vlc
 
 import (
+	"context"
 	"errors"
 	"io"
 )
@@ -26,8 +27,14 @@ type Player struct{}
 
 func New() (*Player, error) { return nil, ErrUnavailable }
 
-func (p *Player) Load(string) error            { return ErrUnavailable }
-func (p *Player) LoadSource(Source) error      { return ErrUnavailable }
+func (p *Player) Load(string) error       { return ErrUnavailable }
+func (p *Player) LoadSource(Source) error { return ErrUnavailable }
+func (p *Player) LoadNativeSource(_ context.Context, src Source, _ string) (NativeFormat, error) {
+	src.Abort()
+	src.Close()
+	return NativeFormat{}, ErrUnavailable
+}
+func (p *Player) CheckNativeOutput() string    { return "" }
 func (p *Player) Volume() (int, bool)          { return 0, false }
 func (p *Player) SetTime(int64)                {}
 func (p *Player) Time() (int64, int64, string) { return 0, 0, "stopped" }

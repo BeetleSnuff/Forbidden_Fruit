@@ -62,6 +62,37 @@ func TestStreamingPutWriter_BasicReadWrite(t *testing.T) {
 	}
 }
 
+func TestTemporaryStreamCanBeRewoundAndLeavesNoFile(t *testing.T) {
+	writer, err := BeginTemporaryStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := writer.NewReader()
+	name := writer.file.Name()
+	const stream = "ALAC initialization and media"
+	if _, err := io.WriteString(writer, stream); err != nil {
+		writer.Discard()
+		reader.Close()
+		t.Fatal(err)
+	}
+	if err := writer.Commit(); err != nil {
+		reader.Close()
+		t.Fatal(err)
+	}
+	if _, err := reader.Seek(5, io.SeekStart); err != nil {
+		reader.Close()
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(reader)
+	reader.Close()
+	if err != nil || string(got) != stream[5:] {
+		t.Fatalf("read temporary stream: %q, %v", got, err)
+	}
+	if _, err := os.Stat(name); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("temporary playback file was retained: %v", err)
+	}
+}
+
 func TestStreamingPutWriter_DiscardPropagatesError(t *testing.T) {
 	dir := t.TempDir()
 	c, _ := New(dir)

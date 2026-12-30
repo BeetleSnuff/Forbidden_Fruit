@@ -115,6 +115,17 @@ VLC (audio subset) and a minimal FFmpeg are bundled in every Linux package — n
 
 A Wayland compositor with blur support (Hyprland, KWin) gives the best glass UI. X11, GNOME, and Sway use a software blur fallback.
 
+### Native-rate lossless output
+
+On Linux, choose an ALSA hardware device under **Settings → Audio Quality → Lossless Output**,
+then start a stereo lossless track. Kapple Music reads the sample rate and bit depth from the
+ALAC stream and sends PCM directly to the device at that rate. Software volume, Sound Check,
+and crossfade are bypassed for this output. Set your listening level on your DAC or amplifier.
+
+The device must support the track's sample rate and be free for direct access. For 20- or 24-bit
+tracks, VLC uses a 32-bit PCM container. Select **System default** to use the desktop mixer
+on the next track.
+
 ## Download & Install
 
 Two formats are available (both contain the same build):

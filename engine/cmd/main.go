@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"engine/core/vlc"
 	"engine/utils/aacstream"
 	"engine/utils/config"
 
@@ -89,10 +90,18 @@ func main() {
 	flag.Parse()
 	aacstream.WarmCache()
 	if apiPort > 0 {
+		alsaConfig, err := vlc.ConfigureNativeALSA()
+		if err != nil {
+			slog.Warn("Native-rate ALSA output unavailable", "err", err)
+		}
+		if alsaConfig != nil {
+			defer alsaConfig.Close()
+		}
 		srv := NewAPIServer(apiPort, ServerConfig{
 			DRMBinaryPath:   Config.DRMBinaryPath,
 			DRMBaseDir:      Config.DRMBaseDir,
 			ExportFloorKbps: Config.ExportThrottleFloorKbps,
+			NativeRate:      alsaConfig != nil,
 		})
 		if err := srv.Start(); err != nil {
 			slog.Error("API server failed to start", "err", err)

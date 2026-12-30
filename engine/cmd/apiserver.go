@@ -480,6 +480,7 @@ type APIServer struct {
 	libStore    *library.Store      // local library metadata cache (songs, playlists)
 	vlcPlayer   *vlc.Player         // nil when libvlc is not available
 	vlcGate     vlcGate             // session that currently owns vlcPlayer
+	nativeRate  bool                // configured direct ALSA PCM is available
 
 	tokenMu     sync.RWMutex
 	cachedToken string // bearer token cached from the most recent browser request
@@ -504,6 +505,7 @@ type ServerConfig struct {
 	// ExportFloorKbps is the minimum export rate (KiB/s) while playback
 	// streams; 0 selects the export package default.
 	ExportFloorKbps int
+	NativeRate      bool
 }
 
 // NewAPIServer wires all routes.
@@ -781,6 +783,8 @@ func NewAPIServer(port int, cfg ServerConfig) *APIServer {
 	// VLC player — libvlc-backed playback for ALAC/Atmos that the browser cannot decode.
 	// Routes are no-ops when libvlc is not installed; frontend falls back to MSE.
 	s.vlcPlayer, _ = vlc.New() // nil if libvlc unavailable
+	s.nativeRate = cfg.NativeRate && s.vlcPlayer != nil
+	mux.HandleFunc("GET /api/v1/vlc/outputs", cors(s.handleVLCOutputs))
 	mux.HandleFunc("POST /api/v1/vlc/load", cors(s.handleVLCLoad))
 	mux.HandleFunc("POST /api/v1/vlc/pause", cors(s.handleVLCPause))
 	mux.HandleFunc("POST /api/v1/vlc/resume", cors(s.handleVLCResume))

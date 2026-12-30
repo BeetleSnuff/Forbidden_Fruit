@@ -6,6 +6,7 @@ Changelog, and releases are numbered MAJOR.MINOR.PATCH.
 ## [Unreleased]
 
 ### Added
+- **Native-rate Lossless Output** — select a direct ALSA device for stereo ALAC playback on Linux. The engine uses the stream's sample rate and leaves volume control to the hardware.
 - **Always-On Debug Logs & Folder Button**: always write `~/Kapple-Music-Logs/latest.log` (rotating the prior run to `previous.log`) without requiring a terminal or `KAPPLE_DEBUG=1`, and added an **Open Logs Folder** button in Settings so users can attach logs easily to bug reports.
 
 ## [1.3.3] - 2026-12-29

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -9,9 +10,19 @@ import (
 	"path/filepath"
 	"strings"
 
+	"engine/core/diskcache"
+	"engine/core/pipeline"
 	"engine/core/vlc"
 	"engine/internal/vlog"
 )
+
+func (s *APIServer) handleVLCOutputs(w http.ResponseWriter, _ *http.Request) {
+	devices := []vlc.NativeDevice{}
+	if s.nativeRate {
+		devices = vlc.NativeDevices()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"nativeRate": s.nativeRate, "devices": devices})
+}
 
 // alacCacheVersion is bumped whenever a bug fix changes which bytes are written
 // to the ALAC disk cache. On mismatch, all *-alac.m4a files are deleted so VLC
@@ -50,9 +61,10 @@ func (s *APIServer) handleVLCLoad(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		SessionID string `json:"sessionId"`
-		AssetID   string `json:"assetId"`
-		StartMs   int64  `json:"startMs"`
+		SessionID    string `json:"sessionId"`
+		AssetID      string `json:"assetId"`
+		StartMs      int64  `json:"startMs"`
+		NativeDevice string `json:"nativeDevice"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
 		http.Error(w, "invalid JSON: "+err.Error(), http.StatusBadRequest)
@@ -65,6 +77,10 @@ func (s *APIServer) handleVLCLoad(w http.ResponseWriter, r *http.Request) {
 	sess, ok := s.pm.GetSession(req.SessionID)
 	if !ok {
 		http.Error(w, "session not found or expired", http.StatusNotFound)
+		return
+	}
+	if req.NativeDevice != "" && (!s.nativeRate || sess.Codec != "alac") {
+		http.Error(w, "Native-rate output requires ALSA and a lossless ALAC track", http.StatusUnprocessableEntity)
 		return
 	}
 	// The player is about to wait on this session's bytes: let its download go first.
@@ -85,9 +101,19 @@ func (s *APIServer) handleVLCLoad(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if src == nil {
-		s.alac.done(req.SessionID) // served over HTTP (no cache); nothing of ours to wait for
+		s.alac.done(req.SessionID) // no cache download to give priority
+		if req.NativeDevice != "" {
+			src, err = s.openUncachedVLCSource(req.SessionID)
+			if err != nil {
+				http.Error(w, "Open temporary ALAC stream: "+err.Error(), http.StatusInternalServerError)
+				return
+			}
+		}
 	}
-	if src != nil {
+	var format vlc.NativeFormat
+	if req.NativeDevice != "" {
+		format, err = s.vlcPlayer.LoadNativeSource(r.Context(), src, req.NativeDevice)
+	} else if src != nil {
 		vlog.Printf("[vlc] load in-process session=%s startMs=%d", req.SessionID, req.StartMs)
 		err = s.vlcPlayer.LoadSource(src)
 	} else {
@@ -96,6 +122,11 @@ func (s *APIServer) handleVLCLoad(w http.ResponseWriter, r *http.Request) {
 		err = s.vlcPlayer.Load(url)
 	}
 	if err != nil {
+		if req.NativeDevice != "" {
+			s.alac.done(req.SessionID)
+			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -107,7 +138,11 @@ func (s *APIServer) handleVLCLoad(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[vlc] SetTime startMs=%d queued after load", req.StartMs)
 	}
 
-	w.WriteHeader(http.StatusOK)
+	if req.NativeDevice != "" {
+		writeJSON(w, http.StatusOK, format)
+	} else {
+		w.WriteHeader(http.StatusOK)
+	}
 }
 
 func (s *APIServer) handleVLCPause(w http.ResponseWriter, r *http.Request) {
@@ -133,14 +168,16 @@ func (s *APIServer) handleVLCTime(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "libvlc not available", http.StatusServiceUnavailable)
 		return
 	}
+	outputError := s.vlcPlayer.CheckNativeOutput()
 	posMs, lengthMs, state := s.vlcPlayer.Time()
 	volume, muted := s.vlcPlayer.Volume()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"posMs":    posMs,
-		"lengthMs": lengthMs,
-		"state":    state,
-		"volume":   volume, // live mixer state, from PR #1 (https://github.com/Kapy2003/Kapple_Music/pull/1)
-		"muted":    muted,
+		"posMs":             posMs,
+		"lengthMs":          lengthMs,
+		"state":             state,
+		"volume":            volume, // live mixer state, from PR #1 (https://github.com/Kapy2003/Kapple_Music/pull/1)
+		"muted":             muted,
+		"nativeOutputError": outputError,
 		// eof: the source ended cleanly, so an "ended" state is the real end of the data, not a failed read.
 		"eof": s.vlcPlayer.SourceEnded(),
 	})
@@ -238,6 +275,44 @@ func (s *APIServer) openVLCSource(id, assetID, codec string) (vlc.Source, error)
 	}
 	// A non-streaming precache holds the key; the HTTP endpoint streams uncached.
 	return nil, nil
+}
+
+// Direct output needs to sniff and rewind the same stream it hands to VLC.
+// A temporary buffer supplies that seekable source when the cache is unavailable.
+func (s *APIServer) openUncachedVLCSource(id string) (vlc.Source, error) {
+	buffer, err := diskcache.BeginTemporaryStream()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(s.shutdownCtx)
+	src := &uncachedVLCSource{StreamingReader: buffer.NewReader(), cancel: cancel}
+	go func() {
+		defer cancel()
+		if err := s.pm.Stream(ctx, id, pipeline.KindAudio, buffer); err != nil {
+			if ctx.Err() == nil {
+				log.Printf("[vlc] temporary ALAC stream failed: %v", err)
+			}
+			buffer.Discard()
+			return
+		}
+		buffer.Commit()
+	}()
+	return src, nil
+}
+
+type uncachedVLCSource struct {
+	*diskcache.StreamingReader
+	cancel context.CancelFunc
+}
+
+func (src *uncachedVLCSource) Abort() {
+	src.cancel()
+	src.StreamingReader.Abort()
+}
+
+func (src *uncachedVLCSource) Close() {
+	src.cancel()
+	src.StreamingReader.Close()
 }
 
 // fileSource adapts a committed cache file to vlc.Source. Reads never block,
